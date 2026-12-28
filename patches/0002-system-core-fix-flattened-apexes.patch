@@ -1,0 +1,88 @@
+From 9ea24d1c2203b62134bc5193345778548d0d80bd Mon Sep 17 00:00:00 2001
+From: AntonIX <antonix@devpins.org>
+Date: Fri, 21 Jun 2024 23:08:37 +0300
+Subject: [PATCH] Fix flattened apexes
+
+Adapted from SailfishOS-miatoll/hybris-patches (hybris-18.1) 0040-Fix-flattened-apexes.patch.
+---
+ system/core/init/init.cpp            |  4 ++++
+ system/core/init/mount_namespace.cpp | 11 +++++++++++
+ system/core/init/mount_namespace.h   |  1 +
+ system/core/rootdir/init.rc          |  2 +-
+ 4 files changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/system/core/init/init.cpp b/system/core/init/init.cpp
+index 9377f0743..e66ef9e3e 100644
+--- a/system/core/init/init.cpp
++++ b/system/core/init/init.cpp
+@@ -795,6 +795,10 @@ int SecondStageMain(int argc, char** argv) {
+     if (!SetupMountNamespaces()) {
+         PLOG(FATAL) << "SetupMountNamespaces failed";
+     }
++#else
++    if (!SetupFlattenedApexes()) {
++        LOG(INFO) << "SetupFlattenedApexes failed";
++    }
+ #endif
+ 
+     InitializeSubcontext();
+diff --git a/system/core/init/mount_namespace.cpp b/system/core/init/mount_namespace.cpp
+index 3875adac3..fabf319e3 100644
+--- a/system/core/init/mount_namespace.cpp
++++ b/system/core/init/mount_namespace.cpp
+@@ -300,11 +300,16 @@ bool SetupMountNamespaces() {
+     return success;
+ }
+ 
++bool SetupFlattenedApexes() {
++    return ActivateFlattenedApexesIfPossible();
++}
++
+ bool SwitchToDefaultMountNamespace() {
+     if (IsRecoveryMode()) {
+         // we don't have multiple namespaces in recovery mode
+         return true;
+     }
++#ifdef DISABLED_FOR_HYBRIS_SUPPORT
+     if (default_ns_id != GetMountNamespaceId()) {
+         if (setns(default_ns_fd.get(), CLONE_NEWNS) == -1) {
+             PLOG(ERROR) << "Failed to switch back to the default mount namespace.";
+@@ -318,6 +323,12 @@ bool SwitchToDefaultMountNamespace() {
+     }
+ 
+     LOG(INFO) << "Switched to default mount namespace";
++#else
++    if (auto result = MountLinkerConfigForDefaultNamespace(); !result.ok()) {
++        LOG(ERROR) << result.error();
++        return false;
++    }
++#endif
+     return true;
+ }
+ 
+diff --git a/system/core/init/mount_namespace.h b/system/core/init/mount_namespace.h
+index c41a449f3..d72736e4d 100644
+--- a/system/core/init/mount_namespace.h
++++ b/system/core/init/mount_namespace.h
+@@ -22,6 +22,7 @@ namespace init {
+ bool SetupMountNamespaces();
+ bool SwitchToDefaultMountNamespace();
+ bool SwitchToBootstrapMountNamespaceIfNeeded();
++bool SetupFlattenedApexes();
+ 
+ }  // namespace init
+ }  // namespace android
+diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
+index ef388a63d..da44c1b4d 100644
+--- a/system/core/rootdir/init.rc
++++ b/system/core/rootdir/init.rc
+@@ -1048,8 +1048,8 @@ service ueventd /system/bin/ueventd
+     class core
+     critical
+     seclabel u:r:ueventd:s0
+-    shutdown critical
+ #Not used by Mer
++#    shutdown critical
+     disabled
+ 
+ service console /system/bin/sh

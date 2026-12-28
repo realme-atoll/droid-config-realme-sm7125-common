@@ -1,0 +1,31 @@
+# Match SailfishOS-miatoll: PulseAudio loads audio.primary.atoll.so in-process,
+# so disable the standalone Android audio HAL to prevent /dev/snd contention.
+service vendor.audio-hal /vendor/bin/hw/android.hardware.audio.service_DISABLED
+    disabled
+    oneshot
+    override
+
+# mm-pp-dpps is not shipped on SM7125 LineageOS 18.1; avoid init.target.rc start errors.
+service ppd /vendor/bin/mm-pp-dpps_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+# Force vndservicemanager to load vendor libbinder.so (VNDR header) rather than
+# /system/lib64/libbinder.so (SYST), fixing Expecting header 0x53595354 mismatches
+# across pm-service/pm-proxy (modem/ofono/wlan) and hwcomposer@2.4 (display.qservice).
+service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
+    setenv LD_LIBRARY_PATH /vendor/lib64:/apex/com.android.vndk.v30/lib64
+    class core
+    user system
+    group system readproc
+    writepid /dev/cpuset/system-background/tasks
+    shutdown critical
+    override
+
+# vibrator.default.so expects removed /sys/class/timed_output/vibrator/enable;
+# Sailfish OS uses libngfd_droid-vibrator.so directly on /sys/class/leds/vibrator/duration.
+service vendor.vibrator-1-0 /vendor/bin/hw/android.hardware.vibrator@1.0-service_DISABLED
+    disabled
+    oneshot
+    override

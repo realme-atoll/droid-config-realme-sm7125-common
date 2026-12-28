@@ -1,0 +1,14 @@
+[Unit]
+Description=Droid mount for /vendor/bt_firmware
+After=vendor.mount
+Before=local-fs.target systemd-modules-load.service
+
+[Mount]
+What=/dev/disk/by-partlabel/bluetooth
+Where=/vendor/bt_firmware
+Type=vfat
+Options=ro,shortname=lower,uid=1002,gid=3002,dmask=227,fmask=337,nofail
+TimeoutSec=10
+
+[Install]
+WantedBy=local-fs.target

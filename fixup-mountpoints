@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fix up mount points device node names for Realme SM7125 (atoll).
+#
+# Installed to hybris/fixup-mountpoints (and hybris/hybris-boot/fixup-mountpoints
+# for droid-hal-device.inc) by patches/apply-patches.sh.
+# Runtime systemd mounts use PARTLABEL= and parse-android-dynparts so no
+# hardcoded sda* numbers are needed across RMX2061/RMX2170/RMX3081.
+
+DEVICE=$1
+shift
+
+case "$DEVICE" in
+    "RMX2170")
+        echo "Fixing mount-points for device $DEVICE"
+        # userdata (/dev/sda12) verified directly on RMX2170 hardware.
+        sed -i \
+            -e 's block/bootdevice/by-name/userdata sda12 ' \
+            "$@"
+        ;;
+    "RMX2061"|"RMX3081")
+        echo "Fixing mount-points for device $DEVICE (runtime PARTNAME lookup)"
+        ;;
+    *)
+        if [ -x "$(dirname "$0")/hybris-boot/fixup-mountpoints" ] && [ "$(dirname "$0")/hybris-boot/fixup-mountpoints" != "$0" ]; then
+            exec "$(dirname "$0")/hybris-boot/fixup-mountpoints" "$DEVICE" "$@"
+        fi
+        ;;
+esac

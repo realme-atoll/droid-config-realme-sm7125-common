@@ -1,0 +1,14 @@
+[Unit]
+Description=Droid mount for /product
+Before=local-fs.target systemd-modules-load.service
+
+[Mount]
+What=/system_root/product
+Where=/product
+Type=none
+Options=bind
+
+TimeoutSec=10
+
+[Install]
+WantedBy=local-fs.target

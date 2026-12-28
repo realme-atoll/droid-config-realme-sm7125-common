@@ -1,0 +1,8 @@
+on late-init
+    # Fixes Diag_Lib: Diag_LSM_Init: Failed to open handle to diag driver, error = 13
+    chmod 0666 /dev/diag
+
+on late-fs
+    # Flattened APEX builds exit apexd immediately without setting apexd.status=activated,
+    # blocking init.rc's post-fs-data wait_for_prop and preventing early-boot/boot/hal/core/main.
+    setprop apexd.status activated

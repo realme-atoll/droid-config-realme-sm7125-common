@@ -1,0 +1,13 @@
+[Unit]
+Description=Droid mount for /mnt/vendor/persist
+Before=local-fs.target systemd-modules-load.service
+
+[Mount]
+What=/dev/disk/by-partlabel/persist
+Where=/mnt/vendor/persist
+Type=ext4
+Options=noatime,nosuid,nodev,barrier=1,nofail
+TimeoutSec=10
+
+[Install]
+WantedBy=local-fs.target

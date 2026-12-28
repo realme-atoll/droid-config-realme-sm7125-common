@@ -1,0 +1,119 @@
+From: Realme SM7125 Sailfish OS Adaptation <noreply@local>
+Subject: [PATCH] frameworks/av: Split SPS/PPS from IDR in CODECCONFIG and sync frames
+
+On SM7125, c2.qti.avc.encoder can prepend SPS and PPS NAL units to the
+first IDR slice both in BUFFER_FLAG_CODECCONFIG buffers and in regular
+BUFFER_FLAG_SYNCFRAME output buffers (output.buffers.prepend-header=2).
+Downstream gst-droid/h264parse/mp4mux then treats the entire IDR buffer
+as avcC SPS extradata: at low bitrate this produces an unplayable MP4,
+and at normal bitrate (12 Mbps, ~103-124 KB IDR) it overflows the 16-bit
+avcC SPS length field and h264parse aborts recording with not-negotiated.
+
+1. In BUFFER_FLAG_CODECCONFIG video buffers, split before the first
+   Annex-B VCL NAL unit (type 1..5) and enqueue SPS+PPS as
+   kKeyIsCodecConfig followed by the IDR slice as kKeyIsSyncFrame.
+2. In non-CODECCONFIG BUFFER_FLAG_SYNCFRAME video buffers, strip any
+   leading non-VCL NAL units (SPS/PPS/AUD/SEI) before the first VCL NAL
+   unit so only the IDR slice is sent downstream as a sync frame.
+
+---
+ frameworks/av/media/libstagefright/MediaCodecSource.cpp | 80 ++++++++++++++++-
+ 1 file changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/frameworks/av/media/libstagefright/MediaCodecSource.cpp b/frameworks/av/media/libstagefright/MediaCodecSource.cpp
+index c6ae1596de..4905022bfc 100644
+--- a/frameworks/av/media/libstagefright/MediaCodecSource.cpp
++++ b/frameworks/av/media/libstagefright/MediaCodecSource.cpp
+@@ -952,13 +952,91 @@ void MediaCodecSource::onMessageReceived(const sp<AMessage> &msg) {
+                 }
+                 mbuf->meta_data().setInt64(kKeyTime, timeUs);
+             } else {
++                // c2.qti.avc.encoder can bundle SPS+PPS+IDR in a single BUFFER_FLAG_CODECCONFIG
++                // buffer; split before the first VCL NAL (type 1..5) so muxers only put SPS+PPS
++                // in avcC/codec_data and treat the IDR as a normal sync frame.
++                size_t vclOffset = 0;
++                if (mIsVideo && outbuf->size() > 64) {
++                    const uint8_t *d = outbuf->data();
++                    size_t sz = outbuf->size();
++                    for (size_t i = 0; i + 4 < sz; ++i) {
++                        size_t scLen = 0;
++                        if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 0 && d[i + 3] == 1) {
++                            scLen = 4;
++                        } else if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
++                            scLen = 3;
++                        }
++                        if (scLen && i + scLen < sz) {
++                            uint8_t nalType = d[i + scLen] & 0x1f;
++                            if (nalType >= 1 && nalType <= 5) {
++                                vclOffset = i;
++                                break;
++                            }
++                            i += scLen - 1;
++                        }
++                    }
++                }
++                if (vclOffset > 0) {
++                    MediaBufferBase *cfgBuf = new MediaBuffer(vclOffset);
++                    cfgBuf->setObserver(this);
++                    cfgBuf->add_ref();
++                    cfgBuf->meta_data().setInt64(kKeyTime, 0LL);
++                    cfgBuf->meta_data().setInt32(kKeyIsCodecConfig, true);
++                    memcpy(cfgBuf->data(), outbuf->data(), vclOffset);
++
++                    mbuf->release();
++                    size_t vclSize = outbuf->size() - vclOffset;
++                    mbuf = new MediaBuffer(vclSize);
++                    mbuf->setObserver(this);
++                    mbuf->add_ref();
++                    mbuf->meta_data().setInt64(kKeyTime, timeUs);
++                    mbuf->meta_data().setInt32(kKeyIsSyncFrame, true);
++                    memcpy(mbuf->data(), outbuf->data() + vclOffset, vclSize);
++
++                    {
++                        Mutexed<Output>::Locked output(mOutput);
++                        output->mBufferQueue.push_back(cfgBuf);
++                        output->mBufferQueue.push_back(mbuf);
++                        output->mCond.signal();
++                    }
++                    mEncoder->releaseOutputBuffer(index);
++                    break;
++                }
+                 mbuf->meta_data().setInt64(kKeyTime, 0LL);
+                 mbuf->meta_data().setInt32(kKeyIsCodecConfig, true);
+             }
+             if (flags & MediaCodec::BUFFER_FLAG_SYNCFRAME) {
+                 mbuf->meta_data().setInt32(kKeyIsSyncFrame, true);
+             }
+-            memcpy(mbuf->data(), outbuf->data(), outbuf->size());
++            size_t syncVclOffset = 0;
++            if (mIsVideo && !(flags & MediaCodec::BUFFER_FLAG_CODECCONFIG)
++                    && (flags & MediaCodec::BUFFER_FLAG_SYNCFRAME) && outbuf->size() > 64) {
++                const uint8_t *d = outbuf->data();
++                size_t sz = outbuf->size();
++                for (size_t i = 0; i + 4 < sz; ++i) {
++                    size_t scLen = 0;
++                    if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 0 && d[i + 3] == 1) {
++                        scLen = 4;
++                    } else if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
++                        scLen = 3;
++                    }
++                    if (scLen && i + scLen < sz) {
++                        uint8_t nalType = d[i + scLen] & 0x1f;
++                        if (nalType >= 1 && nalType <= 5) {
++                            syncVclOffset = i;
++                            break;
++                        }
++                        i += scLen - 1;
++                    }
++                }
++            }
++            if (syncVclOffset > 0) {
++                size_t vclSize = outbuf->size() - syncVclOffset;
++                memcpy(mbuf->data(), outbuf->data() + syncVclOffset, vclSize);
++                mbuf->set_range(0, vclSize);
++            } else {
++                memcpy(mbuf->data(), outbuf->data(), outbuf->size());
++            }
+ 
+             {
+                 Mutexed<Output>::Locked output(mOutput);

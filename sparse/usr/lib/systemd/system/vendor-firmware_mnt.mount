@@ -1,0 +1,14 @@
+[Unit]
+Description=Droid mount for /vendor/firmware_mnt
+After=vendor.mount
+Before=local-fs.target systemd-modules-load.service
+
+[Mount]
+What=/dev/disk/by-partlabel/modem
+Where=/vendor/firmware_mnt
+Type=vfat
+Options=ro,shortname=lower,uid=1000,gid=1000,dmask=222,fmask=333,nofail
+TimeoutSec=10
+
+[Install]
+WantedBy=local-fs.target

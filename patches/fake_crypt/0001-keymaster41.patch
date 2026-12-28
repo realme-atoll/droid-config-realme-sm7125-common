@@ -1,0 +1,43 @@
+diff --git a/Android.mk b/Android.mk
+index b63a5d6..5127f22 100644
+--- a/Android.mk
++++ b/Android.mk
+@@ -20,7 +20,7 @@ LOCAL_SHARED_LIBRARIES += \
+     android.hardware.keymaster@4.0 \
+     libbinder \
+     libhidlbase \
+-    libkeymaster4support \
++    libkeymaster4support libkeymaster4_1support android.hardware.keymaster@4.1 \
+     libutils
+ 
+ include $(BUILD_EXECUTABLE)
+diff --git a/Keymaster4.h b/Keymaster4.h
+index 062bfdb..1353698 100644
+--- a/Keymaster4.h
++++ b/Keymaster4.h
+@@ -24,14 +24,14 @@
+ #include <utility>
+ 
+ #include <android-base/macros.h>
+-#include <keymasterV4_0/Keymaster.h>
++#include <keymasterV4_1/Keymaster.h>
+ #include <keymasterV4_0/authorization_set.h>
+ 
+ namespace android {
+ namespace vold {
+ 
+ namespace km = ::android::hardware::keymaster::V4_0;
+-using KmDevice = km::support::Keymaster;
++using KmDevice = ::android::hardware::keymaster::V4_1::support::Keymaster;
+ 
+ // C++ wrappers to the Keymaster hidl interface.
+ // This is tailored to the needs of KeyStorage, but could be extended to be
+@@ -118,7 +118,7 @@ class Keymaster {
+     bool isSecure();
+ 
+   private:
+-    std::unique_ptr<KmDevice> mDevice;
++    sp<KmDevice> mDevice;
+     DISALLOW_COPY_AND_ASSIGN(Keymaster);
+     static bool hmacKeyGenerated;
+ };

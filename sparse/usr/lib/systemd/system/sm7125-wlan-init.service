@@ -1,0 +1,13 @@
+[Unit]
+Description=Enable SM7125 QCA CLD3 WLAN driver (/dev/wlan)
+After=droid-hal-init.service
+ConditionPathExists=/dev/wlan
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/bin/droid/sm7125-wlan-init.sh
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

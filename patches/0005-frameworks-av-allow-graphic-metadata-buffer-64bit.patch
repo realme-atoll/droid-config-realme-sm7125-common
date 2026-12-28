@@ -1,0 +1,40 @@
+From: Realme SM7125 Sailfish OS Adaptation <noreply@local>
+Subject: [PATCH] frameworks/av: Allow GraphicMetadataBuffer on 64-bit arch
+
+On 64-bit Sailfish OS, libdroidmedia and CameraSource run inside the same
+64-bit client process (e.g. jolla-camera) and pass a matching 64-bit
+VideoNativeMetadata struct containing an ANativeWindowBuffer*. Guarding
+GraphicMetadataBuffer::asC2Buffer() out under __LP64__ drops every frame
+sent to c2.qti.avc.encoder and hangs/crashes video recording.
+
+Remove the __LP64__ guard so WrapNativeCodec2GrallocHandle() and
+priorGraphicAllocation() handle the buffer directly, matching
+InputSurfaceConnection and C2OMXNode.
+
+---
+ frameworks/av/media/codec2/sfplugin/Codec2Buffer.cpp | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/frameworks/av/media/codec2/sfplugin/Codec2Buffer.cpp b/frameworks/av/media/codec2/sfplugin/Codec2Buffer.cpp
+index 19414a0a0c..0a96c8889c 100644
+--- a/frameworks/av/media/codec2/sfplugin/Codec2Buffer.cpp
++++ b/frameworks/av/media/codec2/sfplugin/Codec2Buffer.cpp
+@@ -580,7 +580,6 @@ GraphicMetadataBuffer::GraphicMetadataBuffer(
+ }
+ 
+ std::shared_ptr<C2Buffer> GraphicMetadataBuffer::asC2Buffer() {
+-#ifndef __LP64__
+     VideoNativeMetadata *meta = (VideoNativeMetadata *)base();
+     ANativeWindowBuffer *buffer = (ANativeWindowBuffer *)meta->pBuffer;
+     if (buffer == nullptr) {
+@@ -613,10 +612,6 @@ std::shared_ptr<C2Buffer> GraphicMetadataBuffer::asC2Buffer() {
+     }
+     return C2Buffer::CreateGraphicBuffer(
+             block->share(C2Rect(buffer->width, buffer->height), C2Fence()));
+-#else
+-    ALOGE("GraphicMetadataBuffer does not work on 64-bit arch");
+-    return nullptr;
+-#endif
+ }
+ 
+ // ConstGraphicBlockBuffer

@@ -1,0 +1,14 @@
+[Unit]
+Description=Droid mount for /system_ext
+Before=local-fs.target systemd-modules-load.service
+
+[Mount]
+What=/system_root/system_ext
+Where=/system_ext
+Type=none
+Options=bind
+
+TimeoutSec=10
+
+[Install]
+WantedBy=local-fs.target
