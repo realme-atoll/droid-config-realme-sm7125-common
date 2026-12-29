@@ -401,6 +401,17 @@ PY
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-fake-crypt.spec --do-not-install
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp || true
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version || true
+        if [ "$HABUILD_DEVICE" = "RMX2170" ] || [ "$HABUILD_DEVICE" = "RMX3081" ]; then
+            PLUGIN_SRC="\$ANDROID_ROOT/droid-config-realme-sm7125-common/device-overlays/udfps/qml-plugin"
+            if [ -f "\$PLUGIN_SRC/sm7125udfps.pro" ]; then
+                sb2 -t "\${VENDOR}-\${DEVICE}-\${PORT_ARCH}" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel || true
+                PLUGIN_BUILD="\$HOME/sm7125udfps-build"
+                rm -rf "\$PLUGIN_BUILD" && mkdir -p "\$PLUGIN_BUILD"
+                sb2 -t "\${VENDOR}-\${DEVICE}-\${PORT_ARCH}" bash -c "cd '\$PLUGIN_BUILD' && (qmake-qt5 '\$PLUGIN_SRC/sm7125udfps.pro' 2>/dev/null || qmake '\$PLUGIN_SRC/sm7125udfps.pro') && make -j\$(nproc)"
+                mkdir -p "\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps"
+                cp -f "\$PLUGIN_BUILD/libsm7125udfps.so" "\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps/"
+            fi
+        fi
         bash rpm/dhd/helpers/build_packages.sh --configs
         yes a | bash rpm/dhd/helpers/build_packages.sh --mw || true
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution \

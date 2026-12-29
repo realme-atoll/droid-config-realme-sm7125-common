@@ -1,6 +1,7 @@
 import QtQuick 2.2
 import QtQuick.Window 2.2
 import Nemo.DBus 2.0
+import Sm7125.Udfps 1.0
 
 // SM7125 optical UDFPS illumination overlay for Sailfish OS.
 // Positioned at the hardware sensor center (540, 2197) radius 97px on the
@@ -16,11 +17,16 @@ Item {
     property string fpState: "FPSTATE_IDLE"
     property bool pinVisible: false
     property bool unlockedOnce: false
+    property bool hbmPressed: false
     property real cornerDimAlpha: 0.0
     property bool active: unlockedOnce && !pinVisible &&
                           (fpState === "FPSTATE_ENROLLING" ||
                            fpState === "FPSTATE_IDENTIFYING" ||
                            fpState === "FPSTATE_VERIFYING")
+
+    UdfpsHbm {
+        id: udfpsHbm
+    }
 
     function readSysfsInt(path) {
         try {
@@ -58,10 +64,11 @@ Item {
         var a = readSysfsInt("/sys/kernel/oppo_display/dim_alpha")
         if (a <= 0) {
             var bl = readSysfsInt("/sys/class/backlight/panel0-backlight/brightness")
-            if (bl >= 0)
+            if (bl > 1)
                 a = blToAlpha(bl)
         }
-        cornerDimAlpha = (a > 0) ? Math.min(1.0, a / 255.0) : 0.0
+        if (a > 0)
+            cornerDimAlpha = Math.min(1.0, a / 255.0)
     }
 
     onFpStateChanged: {
@@ -72,14 +79,23 @@ Item {
     }
 
     onActiveChanged: {
-        if (active)
+        if (active) {
             refreshCornerDimAlpha()
+        } else {
+            hbmPressed = false
+            udfpsHbm.setPressed(false)
+        }
+    }
+
+    Component.onDestruction: {
+        hbmPressed = false
+        udfpsHbm.setPressed(false)
     }
 
     Timer {
         interval: 400
         repeat: true
-        running: udfps.active && !pressArea.pressed
+        running: udfps.active && !udfps.hbmPressed
         onTriggered: udfps.refreshCornerDimAlpha()
     }
 
@@ -183,7 +199,7 @@ Item {
         color: "#44000000"
         border.color: "#e6ffffff"
         border.width: Math.max(2, Math.round(udfps.sensorRadius * 0.06))
-        visible: udfps.active && !pressArea.pressed
+        visible: udfps.active && !udfps.hbmPressed
         x: udfps.sensorLocationX - udfps.sensorRadius
         y: udfps.sensorLocationY - udfps.sensorRadius
     }
@@ -194,7 +210,7 @@ Item {
         height: width
         source: Qt.resolvedUrl("udfps_icon_pressed.png")
         smooth: true
-        visible: udfps.active && pressArea.pressed
+        visible: udfps.active && udfps.hbmPressed
         x: udfps.sensorLocationX - udfps.sensorRadius
         y: udfps.sensorLocationY - udfps.sensorRadius
     }
@@ -206,7 +222,7 @@ Item {
         height: width
         x: Math.round(udfps.sensorLocationX - width / 2)
         y: Math.round(udfps.sensorLocationY - height / 2)
-        visible: udfps.active && pressArea.pressed && udfps.cornerDimAlpha > 0
+        visible: udfps.active && udfps.hbmPressed && udfps.cornerDimAlpha > 0
         onWidthChanged: requestPaint()
         Connections {
             target: udfps
@@ -229,13 +245,33 @@ Item {
     MouseArea {
         id: pressArea
         z: 3
-        width: udfps.sensorRadius * 2.4
+        width: udfps.sensorRadius * 2.0
         height: width
         x: udfps.sensorLocationX - width / 2
         y: udfps.sensorLocationY - height / 2
         enabled: udfps.active
         visible: udfps.active
         propagateComposedEvents: true
-        onPressed: udfps.refreshCornerDimAlpha()
+        onPressed: {
+            udfps.refreshCornerDimAlpha()
+            udfps.hbmPressed = true
+            udfpsHbm.setPressed(true)
+        }
+        onPositionChanged: {
+            var dx = mouse.x - width / 2
+            var dy = mouse.y - height / 2
+            if (dx * dx + dy * dy > udfps.sensorRadius * udfps.sensorRadius) {
+                udfps.hbmPressed = false
+                udfpsHbm.setPressed(false)
+            }
+        }
+        onReleased: {
+            udfps.hbmPressed = false
+            udfpsHbm.setPressed(false)
+        }
+        onCanceled: {
+            udfps.hbmPressed = false
+            udfpsHbm.setPressed(false)
+        }
     }
 }

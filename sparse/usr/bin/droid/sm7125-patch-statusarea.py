@@ -194,77 +194,25 @@ def patch_pin_input(path: str) -> None:
     print(f"sm7125-patch-statusarea: patched {path}")
 
 
-def patch_finger_progress(path: str) -> None:
+def restore_finger_progress_stock(path: str) -> None:
+    """Restore stock FingerEnrollmentProgressPage.qml if an older sm7125 patch was applied."""
     if not os.path.isfile(path):
         return
     with open(path, "r", encoding="utf-8", newline="") as f:
         raw = f.read()
-    eol = "\r\n" if "\r\n" in raw else "\n"
-    text = raw.replace("\r\n", "\n")
-    marker = "sm7125 exit-on-lock v1"
-    if marker in text:
+    if "sm7125 rearm" not in raw and "sm7125 exit-on-lock" not in raw and "sm7125 enroll-resume" not in raw:
         return
-    # Restore from .orig when upgrading from older rearm versions so anchors match cleanly.
     orig = path + ".orig"
-    if ("sm7125 rearm" in text or "sm7125 exit-on-lock" in text) and os.path.isfile(orig):
-        with open(orig, "r", encoding="utf-8", newline="") as f:
-            raw = f.read()
-        eol = "\r\n" if "\r\n" in raw else "\n"
-        text = raw.replace("\r\n", "\n")
-    updated = text
-    if "import Nemo.DBus 2.0\n" not in updated:
-        updated = updated.replace(
-            "import org.nemomobile.devicelock 1.0\n",
-            "import org.nemomobile.devicelock 1.0\nimport Nemo.DBus 2.0\n",
-            1,
-        )
-    old_status = (
-        "    onStatusChanged: {\n"
-        "        if (status == PageStatus.Active && !settings.acquiring && !_finished) {\n"
-        "            page.settings.acquireFinger(page.authenticationToken)\n"
-        "        }\n"
-        "    }\n"
-    )
-    new_status = (
-        old_status
-        + "\n"
-        + f"    // {marker}: cancel and exit the enroll page when screen turns off or locks.\n"
-        + "    function _sm7125ExitOnLock() {\n"
-        + "        if (page.status == PageStatus.Active && !page._finished) {\n"
-        + "            page._finished = true\n"
-        + "            if (page.settings.acquiring)\n"
-        + "                page.settings.cancelAcquisition()\n"
-        + "            pageStack.pop(undefined, PageStackAction.Immediate)\n"
-        + "        }\n"
-        + "    }\n"
-        + "\n"
-        + "    DBusInterface {\n"
-        + "        bus: DBus.SystemBus\n"
-        + "        service: \"com.nokia.mce\"\n"
-        + "        path: \"/com/nokia/mce/signal\"\n"
-        + "        iface: \"com.nokia.mce.signal\"\n"
-        + "        signalsEnabled: true\n"
-        + "        function tklock_mode_ind(mode) {\n"
-        + "            if (mode === \"locked\")\n"
-        + "                page._sm7125ExitOnLock()\n"
-        + "        }\n"
-        + "        function display_status_ind(state) {\n"
-        + "            if (state === \"off\")\n"
-        + "                page._sm7125ExitOnLock()\n"
-        + "        }\n"
-        + "    }\n"
-    )
-    if updated.count(old_status) != 1:
+    if not os.path.isfile(orig):
         print(
-            f"sm7125-patch-statusarea: FingerEnrollment anchors did not match uniquely in {path}; skipping",
+            f"sm7125-patch-statusarea: {path} has old sm7125 patch but {orig} is missing; skipping",
             file=sys.stderr,
         )
         return
-    updated = updated.replace(old_status, new_status, 1)
-    if eol == "\r\n":
-        updated = updated.replace("\n", "\r\n")
-    write_atomic(path, updated)
-    print(f"sm7125-patch-statusarea: patched {path}")
+    with open(orig, "r", encoding="utf-8", newline="") as f:
+        stock = f.read()
+    write_atomic(path, stock)
+    print(f"sm7125-patch-statusarea: restored stock {path}")
 
 
 def patch_mem_info(path: str) -> None:
@@ -552,7 +500,7 @@ def main() -> int:
         patch_camera_mode_switch("/usr/lib64/qt5/qml/com/jolla/camera/capture/CaptureView.qml")
         patch_battery_indicator(BATTERY_INDICATOR_PATH)
         patch_pin_input(PIN_INPUT_PATH)
-        patch_finger_progress(FINGER_PROGRESS_PATH)
+        restore_finger_progress_stock(FINGER_PROGRESS_PATH)
     return 0
 
 
