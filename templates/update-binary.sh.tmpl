@@ -73,7 +73,40 @@ flash_img() {
 flash_img "images/boot.img" "/dev/block/by-name/boot" "boot (hybris-boot)"
 flash_img "images/dtbo.img" "/dev/block/by-name/dtbo" "dtbo"
 
-ui_print "- Extracting Sailfish OS __RELEASE__ rootfs (with droid-system) to /data/.stowaways/sailfishos..."
+ensure_dummy_super_parts() {
+    [ -e /dev/block/by-name/super ] || return 0
+    command -v lptools >/dev/null 2>&1 || return 0
+    DUMMY_SIZE=16777216
+    for part in system system_ext product vendor odm; do
+        if [ -e "/dev/block/mapper/$part" ] || lptools map "$part" >/dev/null 2>&1; then
+            continue
+        fi
+        FREE_BYTES=$(lptools free 2>/dev/null | awk '/^Free space:/ {print $3; exit}')
+        case "$FREE_BYTES" in
+            ''|*[!0-9]*) FREE_BYTES=0 ;;
+        esac
+        if [ "$FREE_BYTES" -lt "$DUMMY_SIZE" ]; then
+            ui_print "- Skipping dummy $part (free space in super: $FREE_BYTES bytes)"
+            continue
+        fi
+        ui_print "- Creating $part partition in super..."
+        if lptools create "$part" "$DUMMY_SIZE" >/dev/null 2>&1 && lptools map "$part" >/dev/null 2>&1; then
+            if command -v mke2fs >/dev/null 2>&1 && [ -e "/dev/block/mapper/$part" ]; then
+                mke2fs -F -q -t ext4 -b 4096 -L "$part" "/dev/block/mapper/$part" >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+}
+ensure_dummy_super_parts
+
+# Remove stale debug logs left on /cache by older debug hybris-boot images so
+# recovery log compression (pigz) does not hit ENOSPC.
+if grep -q ' /cache ' /proc/mounts; then
+    rm -f /cache/sfos-kmsg.log /cache/sfos-init.log /cache/dmesg-pre-systemd.log \
+          /cache/systemd-stdout.log /cache/systemd-stderr.log
+fi
+
+ui_print "- Installing Sailfish OS __RELEASE__..."
 FS_DST="/data/.stowaways/sailfishos"
 HOME_BAK="/data/.stowaways/.sailfishos-home-bak"
 PRESERVED_HOME=0
@@ -102,11 +135,11 @@ sync
 ui_print "========================================"
 ui_print " Sailfish OS __RELEASE__ install complete!"
 if [ "$PRESERVED_HOME" -eq 1 ]; then
-    ui_print " Dirty flash: Existing /home user data preserved."
+    ui_print " Updated. User data kept."
 else
-    ui_print " Clean flash: Format Data FIRST, then flash this zip."
+    ui_print " Clean flash: Format Data before flashing this zip."
 fi
-ui_print " Do NOT format data after flashing (rootfs is in /data)."
-ui_print " Reboot to System now."
+ui_print " Do NOT format data after flashing."
+ui_print " Reboot to System."
 ui_print "========================================"
 exit 0

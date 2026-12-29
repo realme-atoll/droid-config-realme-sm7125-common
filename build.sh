@@ -160,6 +160,22 @@ stage_hal() {
     m -j"$(nproc)" $HYBRIS_TARGETS libdroidmedia libminisf minimediaservice minisfservice libbiometry_fp_api fake_crypt
     set -u
 
+    # Guard against hybris-boot/Android.mk silently piping an empty cpio into gzip.
+    local hb_img="$out_dir/hybris-boot.img"
+    if [[ -f "$hb_img" ]]; then
+        python3 - "$hb_img" <<'PY'
+import struct, sys
+p = sys.argv[1]
+d = open(p, "rb").read(4096)
+if d[:8] != b"ANDROID!":
+    sys.exit(f"ERROR: {p} is not a valid Android boot image")
+rs = struct.unpack_from("<I", d, 16)[0]
+if rs < 65536:
+    sys.exit(f"ERROR: {p} ramdisk is unexpectedly small ({rs} bytes); rebuild hybris-boot")
+print(f">>> Verified {p} ramdisk size: {rs} bytes")
+PY
+    fi
+
     HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
 
     local dm_ver="0.20260508.1"

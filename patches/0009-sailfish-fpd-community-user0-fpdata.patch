@@ -1,0 +1,23 @@
+diff --git a/hybris/mw/sailfish-fpd-community/android/hybris/biometry_fp_hidl_for_hybris.cpp b/hybris/mw/sailfish-fpd-community/android/hybris/biometry_fp_hidl_for_hybris.cpp
+index 5222107..e4c1d98 100644
+--- a/hybris/mw/sailfish-fpd-community/android/hybris/biometry_fp_hidl_for_hybris.cpp
++++ b/hybris/mw/sailfish-fpd-community/android/hybris/biometry_fp_hidl_for_hybris.cpp
+@@ -273,6 +273,8 @@ UHardwareBiometryRequestStatus UHardwareBiometry_::enroll(uint32_t gid, uint32_t
+     uint8_t *auth_token;
+     uint32_t auth_token_len;
+     int ret = 0;
++    // Oplus Goodix fingerprint TEE expects Android user 0 (matches Halium/Ubuntu Touch).
++    user_id = 0;
+     uint64_t challange = fpHal->preEnroll();
+     std::string Password = "default_password";
+     bool request_reenroll = false;
+@@ -395,7 +397,8 @@ UHardwareBiometryRequestStatus UHardwareBiometry_::setActiveGroup(uint32_t gid,
+         return SYS_UNKNOWN;
+     }
+     
+-    return HIDLToURequestStatus(fpHal->setActiveGroup(gid, storePath));
++    // Oplus Goodix optical fingerprint HAL hardcodes /data/vendor_de/0/fpdata.
++    return HIDLToURequestStatus(fpHal->setActiveGroup(gid, "/data/vendor_de/0/fpdata"));
+ }
+ 
+ UHardwareBiometryRequestStatus UHardwareBiometry_::authenticate(uint64_t operationId, uint32_t gid)

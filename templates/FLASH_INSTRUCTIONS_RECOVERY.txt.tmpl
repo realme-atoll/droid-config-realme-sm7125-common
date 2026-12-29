@@ -1,17 +1,14 @@
-Sailfish OS __RELEASE__ (Hybris 18.1, droid-system layout) - __DEVICE__
+Sailfish OS __RELEASE__ - __DEVICE__
 
-Clean Flash (from Android / Realme UI / Ubuntu Touch / Droidian):
-  1. Boot into OrangeFox / TWRP recovery.
-  2. Format Data (type 'yes') FIRST so /data is unencrypted and mounted.
-     (Do NOT format data AFTER flashing — Sailfish OS rootfs lives in /data/.stowaways/sailfishos.)
+Clean Flash:
+  1. Boot into OrangeFox or TWRP recovery.
+  2. Format Data (type 'yes').
   3. Flash SailfishOS-__RELEASE__-Hybris18.1-__DEVICE__-*-recovery.zip.
-     The installer flashes hybris-boot & dtbo and extracts the full rootfs
-     (including /system_root via droid-system, matching SailfishOS-miatoll).
-     The super partition is left untouched.
   4. Reboot to System.
 
-Dirty Flash / Update (existing Sailfish OS install, preserves /home user data):
-  1. Boot into recovery (ensure /data is mounted).
-  2. Flash the new recovery zip directly.
-     (Do NOT format data after flashing.)
+Do NOT format data after flashing.
+
+Update (keeps user data):
+  1. Boot into recovery.
+  2. Flash the new zip.
   3. Reboot to System.

@@ -10,15 +10,12 @@ DEVICE=$1
 shift
 
 case "$DEVICE" in
-    "RMX2170")
+    "RMX2061"|"RMX2170"|"RMX3081")
         echo "Fixing mount-points for device $DEVICE"
-        # userdata (/dev/sda12) verified directly on RMX2170 hardware.
+        # userdata (/dev/sda12) verified on RMX2170; shared across SM7125 (atoll).
         sed -i \
             -e 's block/bootdevice/by-name/userdata sda12 ' \
             "$@"
-        ;;
-    "RMX2061"|"RMX3081")
-        echo "Fixing mount-points for device $DEVICE (runtime PARTNAME lookup)"
         ;;
     *)
         if [ -x "$(dirname "$0")/hybris-boot/fixup-mountpoints" ] && [ "$(dirname "$0")/hybris-boot/fixup-mountpoints" != "$0" ]; then

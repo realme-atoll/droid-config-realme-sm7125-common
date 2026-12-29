@@ -9,7 +9,7 @@
 Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-device` (`hybris-18.1` / LineageOS 18.1 / Android 11 base), with shared `.inc` files so adding a new SM7125 device only needs tiny per-device specs, a `hadk.env-<CODENAME>`, and a panel cutout overlay:
 
 - `hadk.env-<CODENAME>` — per-device HADK environment (`VENDOR`, `DEVICE`, `PORT_ARCH`, `HABUILD_TARGET`, `HYBRIS_TARGETS`, `DEVICE_OVERLAYS`, `RELEASE`, `EXTRA_NAME`)
-- `fixup-mountpoints` — `hybris-boot` mountpoint fixups (`userdata` → `sda12` on `RMX2170`, runtime `PARTNAME` on `RMX2061`/`RMX3081`)
+- `fixup-mountpoints` — `hybris-boot` mountpoint fixups (`userdata` → `sda12` for `RMX2061`/`RMX2170`/`RMX3081`)
 - `rpm/` — shared `droid-{hal,system,config,hal-version}-sm7125.inc` included by minimal per-device `.spec` files (`%define have_udfps 1` enables the UDFPS trigger only on `rmx2170`/`rmx3081`)
 - `patterns/` — shared `patterns-sailfish-device-{adaptation,configuration}-sm7125.inc` parameterized by `%{device}`
 - `sparse/` — common Sailfish rootfs overlay:
@@ -33,6 +33,7 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
   - `0006-frameworks-av-split-sps-pps-from-idr-codecconfig.patch` — split SPS/PPS from IDR in `CODECCONFIG`/sync frames for playable MP4s
   - `0007-droidmedia-revert-metadata-stride-abi.patch` — match Jolla `gstreamer1.0-droid-0.20260508.1` ABI
   - `0008-fake-crypt-keymaster41.patch` — Keymaster 4.1 support for `external/fake_crypt` on Android 11
+  - `0009-sailfish-fpd-community-user0-fpdata.patch` — force Android user `0` and `/data/vendor_de/0/fpdata` for Oplus Goodix FP HAL
 - `templates/` — standalone `update-binary.sh.tmpl` and `FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl`
 - `build.sh` — standalone builder (`./droid-config-realme-sm7125-common/build.sh [-d <codename>] [--variant <user|userdebug>] [--hal-only | --sdk-only | --package-only]`)
 
@@ -40,8 +41,8 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
 1. Run from the `hybris-18.1` source root (or via `gcp_script --linux sailfish --dev <codename>`):
    `PLATFORM_SDK_ROOT=$PWD/sailfishos ./droid-config-realme-sm7125-common/build.sh -d <codename> --variant user`
 2. Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with patches `0001`, `0003`–`0006`).
-3. Pass 2 clones `sailfish-fpd-community` + `fake_crypt`, applies `hybris-patches` and `patches/0001`–`0008`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
-4. Packages `out/target/product/<codename>/SailfishOS-5.2.0.23-Hybris18.1-<codename>-*-recovery.zip` (leaves `super` untouched).
+3. Pass 2 clones `sailfish-fpd-community` + `fake_crypt`, applies `hybris-patches` and `patches/0001`–`0009`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
+4. Packages `out/target/product/<codename>/SailfishOS-5.2.0.23-Hybris18.1-<codename>-*-recovery.zip` (creates 16 MiB dummy ext4 logical partitions in `super` only for missing `system`/`system_ext`/`product`/`vendor`/`odm` entries).
 
 ## Flashing (Official HADK `/data/.stowaways/sailfishos` Flow)
 - **Clean flash:** **Format Data FIRST** (unencrypted, mounted) → Flash `SailfishOS-*-recovery.zip` (do **not** format data after) → Reboot.
