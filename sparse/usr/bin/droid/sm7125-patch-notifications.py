@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Idempotently adapt Lipstick NotificationPreview.qml banner for top-left cutouts."""
 
-import os
 import sys
-import tempfile
 
+sys.path.insert(0, "/usr/lib/sm7125")
+from qmlpatch import patch_file
+
+LABEL = "sm7125-patch-notifications"
 PREVIEW_PATH = "/usr/share/lipstick-jolla-home-qt5/notifications/NotificationPreview.qml"
-MARKER = "_hasLeftCutout"
 
 REPLACEMENTS = [
     (
@@ -48,45 +49,7 @@ REPLACEMENTS = [
 
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else PREVIEW_PATH
-    if not os.path.isfile(path):
-        return 0
-
-    with open(path, "r", encoding="utf-8", newline="") as f:
-        raw = f.read()
-
-    if MARKER in raw:
-        return 0
-
-    eol = "\r\n" if "\r\n" in raw else "\n"
-    text = raw.replace("\r\n", "\n")
-
-    for idx, (old, new) in enumerate(REPLACEMENTS, start=1):
-        count = text.count(old)
-        if count != 1:
-            print(
-                f"sm7125-patch-notifications: anchor #{idx} matched {count} times in {path}; skipping",
-                file=sys.stderr,
-            )
-            return 0
-        text = text.replace(old, new, 1)
-
-    if eol == "\r\n":
-        text = text.replace("\n", "\r\n")
-
-    st = os.stat(path)
-    fd, tmp_path = tempfile.mkstemp(prefix=".NotificationPreview.", dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        os.chmod(tmp_path, st.st_mode & 0o7777)
-        os.chown(tmp_path, st.st_uid, st.st_gid)
-        os.replace(tmp_path, path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
-
-    print(f"sm7125-patch-notifications: patched {path}")
+    patch_file(path, LABEL, "_hasLeftCutout", REPLACEMENTS)
     return 0
 
 

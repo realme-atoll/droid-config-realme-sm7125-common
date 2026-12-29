@@ -1,0 +1,2 @@
+# Grant video group access to SM7125 Qualcomm torch/switch LED sysfs nodes
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="led:torch_0|led:torch_1|led:switch_2", RUN+="/bin/sh -c '/bin/chgrp video /sys/class/leds/%k/brightness && /bin/chmod 0664 /sys/class/leds/%k/brightness'"

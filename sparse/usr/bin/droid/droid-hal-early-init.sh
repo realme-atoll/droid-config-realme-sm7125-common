@@ -46,11 +46,15 @@ if [ -f /vendor/etc/media_profiles.xml ] && [ -f /vendor/etc/media_profiles_vend
     mount --bind /vendor/etc/media_profiles.xml /vendor/etc/media_profiles_vendor.xml 2>/dev/null || true
 fi
 
-# Match Ubuntu Touch sm7125-subsys.sh: keep UFS RPMB well-known LUN (sg2) awake
+# Keep UFS RPMB well-known LUN (W-LUN 0x44 -> SCSI LUN 49476, typically sg2) awake
 # so qseecomd/Gatekeeper/Goodix TA never hit EBUSY (-16).
-if [ -w /sys/class/scsi_generic/sg2/device/power/control ]; then
-    echo on > /sys/class/scsi_generic/sg2/device/power/control 2>/dev/null || true
-fi
+for sg in /sys/class/scsi_generic/sg*; do
+    case "$(readlink -f "$sg/device" 2>/dev/null)" in
+        *:49476)
+            [ -w "$sg/device/power/control" ] && echo on > "$sg/device/power/control" 2>/dev/null || true
+            ;;
+    esac
+done
 
 # Match Ubuntu Touch sm7125-subsys.sh: ensure Android user-0 fpdata dirs exist
 # for Oplus Goodix optical fingerprint HAL (hardcodes /data/vendor_de/0/fpdata).

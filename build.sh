@@ -134,19 +134,16 @@ stage_hal() {
             bash "$TREE_ROOT/hybris-patches/apply-patches.sh" --mb
         fi
     fi
-    echo ">>> Applying SM7125 Sailfish OS patches"
-    bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT"
-
-    # Clone sailfish-fpd-community + fake_crypt (Keymaster 4.1 on Android 11) for fingerprint/UDFPS support.
+    # Clone sailfish-fpd-community + fake_crypt (Keymaster 4.1 on Android 11) before applying patches
+    # so patches/0008-fake-crypt-keymaster41.patch applies in the single flat apply-patches.sh pass.
     local fpd_dir="$TREE_ROOT/hybris/mw/sailfish-fpd-community"
     local fcrypt_dir="$TREE_ROOT/external/fake_crypt"
-    local fcrypt_patch="$SCRIPT_DIR/patches/fake_crypt/0001-keymaster41.patch"
     mkdir -p "$TREE_ROOT/hybris/mw"
     [[ -d "$fpd_dir/.git" ]] || git clone --depth=1 https://github.com/sailfishos-open/sailfish-fpd-community.git "$fpd_dir"
     [[ -d "$fcrypt_dir/.git" ]] || git clone --depth=1 https://github.com/erfanoabdi/fake_crypt.git "$fcrypt_dir"
-    if [[ -f "$fcrypt_patch" ]] && ! patch -d "$fcrypt_dir" -p1 -R --dry-run -s -f -i "$fcrypt_patch" >/dev/null 2>&1; then
-        patch -d "$fcrypt_dir" -p1 -N -s -f -i "$fcrypt_patch"
-    fi
+
+    echo ">>> Applying SM7125 Sailfish OS patches"
+    bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT"
 
     # envsetup.sh references unbound vars (e.g. TOP); disable -u around Android shell helpers.
     echo ">>> Pass 2/2: Building hybris targets ($HYBRIS_TARGETS libdroidmedia libminisf minimediaservice minisfservice libbiometry_fp_api fake_crypt)..."
@@ -186,6 +183,7 @@ prepare_droid_system() {
 
     mkdir -p "$ds_dir/rpm" "$ds_dir/sparse/system_root"
     [[ -d "$dsd_dir/.git" ]] || git clone --depth=1 https://github.com/mer-hybris/droid-system-device.git "$dsd_dir"
+    cp -f "$SCRIPT_DIR/rpm/droid-system-sm7125.inc" "$ds_dir/rpm/droid-system-sm7125.inc"
     cp -f "$SCRIPT_DIR/rpm/droid-system-${DEVICE}.spec" "$spec"
 
     # Stage clean /system_root/{system,vendor,odm,product,system_ext} from the built ext4 images
@@ -363,17 +361,25 @@ if needle in txt and 'art_path=%{android_root}/out/target/product/%{device}/syst
 PY
     fi
 
+    cp -f "$SCRIPT_DIR/rpm/droid-hal-sm7125.inc" "$TREE_ROOT/rpm/droid-hal-sm7125.inc"
     cp -f "$SCRIPT_DIR/rpm/droid-hal-${HABUILD_DEVICE}.spec" "$TREE_ROOT/rpm/droid-hal-${HABUILD_DEVICE}.spec"
+    cp -f "$SCRIPT_DIR/rpm/droid-config-sm7125.inc" "$TREE_ROOT/hybris/droid-configs/rpm/droid-config-sm7125.inc"
     cp -f "$SCRIPT_DIR/rpm/droid-config-${DEVICE}.spec" "$TREE_ROOT/hybris/droid-configs/rpm/droid-config-${DEVICE}.spec"
     rm -rf "$TREE_ROOT/hybris/droid-configs/patterns" "$TREE_ROOT/hybris/droid-configs/sparse"
     cp -a "$SCRIPT_DIR/patterns" "$TREE_ROOT/hybris/droid-configs/patterns"
     cp -a "$SCRIPT_DIR/sparse" "$TREE_ROOT/hybris/droid-configs/sparse"
-    if [[ "$HABUILD_DEVICE" == "RMX2170" || "$HABUILD_DEVICE" == "RMX3081" ]] && [[ -d "$SCRIPT_DIR/device-overlays/udfps/sparse" ]]; then
-        cp -a "$SCRIPT_DIR/device-overlays/udfps/sparse/." "$TREE_ROOT/hybris/droid-configs/sparse/"
-    fi
+    local has_udfps=0
+    local ov
+    for ov in ${DEVICE_OVERLAYS:-}; do
+        [[ "$ov" == "udfps" ]] && has_udfps=1
+        if [[ -d "$SCRIPT_DIR/device-overlays/${ov}/sparse" ]]; then
+            cp -a "$SCRIPT_DIR/device-overlays/${ov}/sparse/." "$TREE_ROOT/hybris/droid-configs/sparse/"
+        fi
+    done
     if [[ -d "$SCRIPT_DIR/device-overlays/${HABUILD_DEVICE}/sparse" ]]; then
         cp -a "$SCRIPT_DIR/device-overlays/${HABUILD_DEVICE}/sparse/." "$TREE_ROOT/hybris/droid-configs/sparse/"
     fi
+    cp -f "$SCRIPT_DIR/rpm/droid-hal-version-sm7125.inc" "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/rpm/droid-hal-version-sm7125.inc"
     cp -f "$SCRIPT_DIR/rpm/droid-hal-version-${DEVICE}.spec" "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/rpm/droid-hal-version-${DEVICE}.spec"
 
     prepare_droid_system
@@ -401,15 +407,15 @@ PY
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-fake-crypt.spec --do-not-install
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp || true
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version || true
-        if [ "$HABUILD_DEVICE" = "RMX2170" ] || [ "$HABUILD_DEVICE" = "RMX3081" ]; then
-            PLUGIN_SRC="\$ANDROID_ROOT/droid-config-realme-sm7125-common/device-overlays/udfps/qml-plugin"
-            if [ -f "\$PLUGIN_SRC/sm7125udfps.pro" ]; then
-                sb2 -t "\${VENDOR}-\${DEVICE}-\${PORT_ARCH}" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel || true
-                PLUGIN_BUILD="\$HOME/sm7125udfps-build"
-                rm -rf "\$PLUGIN_BUILD" && mkdir -p "\$PLUGIN_BUILD"
-                sb2 -t "\${VENDOR}-\${DEVICE}-\${PORT_ARCH}" bash -c "cd '\$PLUGIN_BUILD' && (qmake-qt5 '\$PLUGIN_SRC/sm7125udfps.pro' 2>/dev/null || qmake '\$PLUGIN_SRC/sm7125udfps.pro') && make -j\$(nproc)"
-                mkdir -p "\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps"
-                cp -f "\$PLUGIN_BUILD/libsm7125udfps.so" "\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps/"
+        if [ "${has_udfps}" = "1" ]; then
+            PLUGIN_SRC=\"\$ANDROID_ROOT/droid-config-realme-sm7125-common/device-overlays/udfps/qml-plugin\"
+            if [ -f \"\$PLUGIN_SRC/sm7125udfps.pro\" ]; then
+                sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel || true
+                PLUGIN_BUILD=\"\$HOME/sm7125udfps-build\"
+                rm -rf \"\$PLUGIN_BUILD\" && mkdir -p \"\$PLUGIN_BUILD\"
+                sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" bash -c \"cd '\$PLUGIN_BUILD' && (qmake-qt5 '\$PLUGIN_SRC/sm7125udfps.pro' 2>/dev/null || qmake '\$PLUGIN_SRC/sm7125udfps.pro') && make -j\\\$(nproc)\"
+                mkdir -p \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps\"
+                cp -f \"\$PLUGIN_BUILD/libsm7125udfps.so\" \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/qt5/qml/Sm7125/Udfps/\"
             fi
         fi
         bash rpm/dhd/helpers/build_packages.sh --configs

@@ -1,7 +1,7 @@
-diff --git a/Android.mk b/Android.mk
+diff --git a/external/fake_crypt/Android.mk b/external/fake_crypt/Android.mk
 index b63a5d6..5127f22 100644
---- a/Android.mk
-+++ b/Android.mk
+--- a/external/fake_crypt/Android.mk
++++ b/external/fake_crypt/Android.mk
 @@ -20,7 +20,7 @@ LOCAL_SHARED_LIBRARIES += \
      android.hardware.keymaster@4.0 \
      libbinder \
@@ -11,10 +11,10 @@ index b63a5d6..5127f22 100644
      libutils
  
  include $(BUILD_EXECUTABLE)
-diff --git a/Keymaster4.h b/Keymaster4.h
+diff --git a/external/fake_crypt/Keymaster4.h b/external/fake_crypt/Keymaster4.h
 index 062bfdb..1353698 100644
---- a/Keymaster4.h
-+++ b/Keymaster4.h
+--- a/external/fake_crypt/Keymaster4.h
++++ b/external/fake_crypt/Keymaster4.h
 @@ -24,14 +24,14 @@
  #include <utility>
  

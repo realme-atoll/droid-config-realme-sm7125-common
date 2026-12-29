@@ -1,5 +1,15 @@
 service time_daemon /vendor/bin/time_daemon_HYBRIS_DISABLED
+    disabled
+    oneshot
     override
 
 service statsd /apex/com.android.os.statsd/bin/statsd_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+# Replaced by audiosystem-passthrough-dummy-af on Sailfish OS 5.2 (binary not shipped).
+service miniaf /usr/libexec/droid-hybris/system/bin/miniafservice_HYBRIS_DISABLED
+    disabled
+    oneshot
     override

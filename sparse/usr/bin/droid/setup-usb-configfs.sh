@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create /config/usb_gadget/g1 for usb-moded on SM7125 (0009-hybris disables Android USB rc import).
+# Fallback: create /config/usb_gadget/g1 for usb-moded if Android USB rc did not initialize it.
 
 if ! grep -q ' /config ' /proc/mounts; then
     mkdir -p /config
@@ -25,7 +25,7 @@ echo "$SERIAL" > "$G/strings/0x409/serialnumber" 2>/dev/null || true
 echo "realme" > "$G/strings/0x409/manufacturer" 2>/dev/null || true
 echo "$MODEL" > "$G/strings/0x409/product" 2>/dev/null || true
 
-for fn in rndis.rndis gsi.rndis ffs.mtp mass_storage.usb0; do
+for fn in rndis.rndis ffs.mtp mass_storage.usb0; do
     mkdir -p "$G/functions/$fn" 2>/dev/null || true
 done
 

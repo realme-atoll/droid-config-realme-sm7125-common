@@ -1,20 +1,20 @@
-# Official Sailfish OS 5.2 HADK adaptation pattern for Realme 8 Pro (RMX3081, SM7125)
+# Shared Sailfish OS 5.2 HADK adaptation pattern for Realme SM7125
 
-%package -n patterns-sailfish-device-adaptation-rmx3081
-Summary: Jolla HW Adaptation rmx3081
-Requires: droid-hal-rmx3081
-Requires: droid-hal-rmx3081-img-boot
-Requires: droid-hal-rmx3081-kernel-modules
-Requires: droid-config-rmx3081-sailfish
-Requires: droid-config-rmx3081-pulseaudio-settings
-Requires: droid-config-rmx3081-policy-settings
-Requires: droid-config-rmx3081-preinit-plugin
-Requires: droid-config-rmx3081-flashing
-Requires: droid-config-rmx3081-bluez5
-Requires: droid-hal-version-rmx3081
+%package -n patterns-sailfish-device-adaptation-%{device}
+Summary: Jolla HW Adaptation %{device}
+Requires: droid-hal-%{device}
+Requires: droid-hal-%{device}-img-boot
+Requires: droid-hal-%{device}-kernel-modules
+Requires: droid-config-%{device}-sailfish
+Requires: droid-config-%{device}-pulseaudio-settings
+Requires: droid-config-%{device}-policy-settings
+Requires: droid-config-%{device}-preinit-plugin
+Requires: droid-config-%{device}-flashing
+Requires: droid-config-%{device}-bluez5
+Requires: droid-hal-version-%{device}
 
 # Complete Android 11 base (system/vendor/odm/product/system_ext) via droid-system
-Requires: droid-system-rmx3081
+Requires: droid-system-%{device}
 
 # Hybris packages (built by build_packages.sh --mw)
 Requires: libhybris-libEGL
@@ -32,7 +32,7 @@ Requires: dummy_netd
 # Sensors
 Requires: hybris-libsensorfw-qt5-binder
 
-# Fingerprint (optical UDFPS on RMX3081; wrapper HAL manages HBM/fppress)
+# Fingerprint (side capacitive on RMX2061; optical UDFPS via Sm7125.Udfps on RMX2170/RMX3081)
 Requires: sailfish-devicelock-fpd
 Requires: sailfish-fpd-community
 Requires: droid-biometry-fp
@@ -67,7 +67,7 @@ Requires: geoclue-provider-hybris-binder
 Requires: sailfish-connman-plugin-suspend
 Requires: yamuisplash
 
-%description -n patterns-sailfish-device-adaptation-rmx3081
-Pattern with packages for rmx3081 HW Adaptation
+%description -n patterns-sailfish-device-adaptation-%{device}
+Pattern with packages for %{device} HW Adaptation
 
-%files -n patterns-sailfish-device-adaptation-rmx3081
+%files -n patterns-sailfish-device-adaptation-%{device}

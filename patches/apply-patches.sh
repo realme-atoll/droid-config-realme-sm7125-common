@@ -39,6 +39,10 @@ fi
 
 for p in "${patches[@]}"; do
     name="$(basename "$p")"
+    if [[ "$name" == *-fake-crypt-* && ! -d "$TREE_ROOT/external/fake_crypt" ]]; then
+        echo "[droid-config-sm7125] Skipping $name (external/fake_crypt not cloned yet)"
+        continue
+    fi
     if patch -p1 -R --dry-run -s -f -i "$p" >/dev/null 2>&1; then
         echo "[droid-config-sm7125] Already applied: $name"
     elif patch -p1 --dry-run -s -f -i "$p" >/dev/null 2>&1; then
