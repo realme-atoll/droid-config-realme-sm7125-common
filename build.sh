@@ -108,6 +108,45 @@ fi
 # shellcheck disable=SC1090
 source "$HADK_ENV"
 
+resolve_latest_sailfish_release() {
+    if [[ -n "${SFOS_RELEASE:-}" ]]; then
+        export RELEASE="$SFOS_RELEASE"
+        echo ">>> Using pinned Sailfish OS release (SFOS_RELEASE): $RELEASE"
+        return 0
+    fi
+    if [[ "${SFOS_OFFLINE:-0}" == "1" ]]; then
+        export RELEASE
+        echo ">>> Using Sailfish OS release (SFOS_OFFLINE=1): $RELEASE"
+        return 0
+    fi
+    local latest=""
+    latest="$(python3 - "$PORT_ARCH" <<'PY' 2>/dev/null || true
+import re, sys, urllib.request
+
+arch = sys.argv[1]
+url = "https://releases.sailfishos.org/sdk/targets/"
+with urllib.request.urlopen(url, timeout=20) as resp:
+    html = resp.read().decode("utf-8", errors="ignore")
+
+toolings = set(re.findall(r"Sailfish_OS-([0-9]+(?:\.[0-9]+)+)-Sailfish_SDK_Tooling-i486\.tar\.7z", html))
+targets = set(re.findall(rf"Sailfish_OS-([0-9]+(?:\.[0-9]+)+)-Sailfish_SDK_Target-{re.escape(arch)}\.tar\.7z", html))
+both = toolings & targets
+if both:
+    print(max(both, key=lambda v: tuple(int(p) for p in v.split("."))))
+PY
+)"
+    if [[ -n "$latest" ]]; then
+        if [[ "$latest" != "$RELEASE" ]]; then
+            echo ">>> Upgrading Sailfish OS release: $RELEASE -> $latest"
+        else
+            echo ">>> Latest Sailfish OS release: $latest"
+        fi
+        export RELEASE="$latest"
+    else
+        echo "WARNING: Could not query latest Sailfish OS release; keeping $RELEASE." >&2
+    fi
+}
+
 stage_hal() {
     cd "$TREE_ROOT"
     local hal_marker="$TREE_ROOT/out/.hal_done_sailfish_${HABUILD_DEVICE}"
@@ -432,21 +471,44 @@ ensure_platform_sdk() {
     local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
     local dl_dir="$TREE_ROOT/.sfos-sdk-downloads"
     local chroot_url="https://releases.sailfishos.org/sdk/installers/latest/Jolla-latest-SailfishOS_Platform_SDK_Chroot-i486.tar.bz2"
+    local chroot_stamp="$PLATFORM_SDK_ROOT/.sfos_chroot_lastmod"
     local tooling_name="SailfishOS-${RELEASE}"
     local target_name="${VENDOR}-${DEVICE}-${PORT_ARCH}"
     local tooling_url="https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${RELEASE}-Sailfish_SDK_Tooling-i486.tar.7z"
     local target_url="https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${RELEASE}-Sailfish_SDK_Target-${PORT_ARCH}.tar.7z"
 
-    if [[ "$REFRESH_SDK" -eq 1 || ! -x "$sdk_chroot" ]]; then
+    local remote_lastmod=""
+    if [[ "${SFOS_OFFLINE:-0}" != "1" ]]; then
+        remote_lastmod="$(curl -fsI "$chroot_url" 2>/dev/null | awk 'tolower($1)=="last-modified:"{sub(/^[^:]*:[[:space:]]*/,""); sub(/\r$/,""); print; exit}' || true)"
+    fi
+
+    local refresh_chroot="$REFRESH_SDK"
+    if [[ "$refresh_chroot" -eq 0 && -x "$sdk_chroot" && -n "$remote_lastmod" ]]; then
+        if [[ -f "$chroot_stamp" ]]; then
+            local local_lastmod
+            local_lastmod="$(cat "$chroot_stamp" 2>/dev/null || true)"
+            if [[ -n "$local_lastmod" && "$local_lastmod" != "$remote_lastmod" ]]; then
+                echo ">>> Newer Sailfish Platform SDK chroot detected ($remote_lastmod); refreshing..."
+                refresh_chroot=1
+            fi
+        else
+            printf '%s\n' "$remote_lastmod" | sudo tee "$chroot_stamp" >/dev/null || true
+        fi
+    fi
+
+    if [[ "$refresh_chroot" -eq 1 || ! -x "$sdk_chroot" ]]; then
         echo ">>> Installing Sailfish Platform SDK at $sdk_chroot..."
         mkdir -p "$dl_dir"
-        if [[ "$REFRESH_SDK" -eq 1 && -d "$PLATFORM_SDK_ROOT/sdks/sfossdk" ]]; then
+        if [[ "$refresh_chroot" -eq 1 && -d "$PLATFORM_SDK_ROOT/sdks/sfossdk" ]]; then
             sudo rm -rf "$PLATFORM_SDK_ROOT/sdks/sfossdk"
         fi
         sudo mkdir -p "$PLATFORM_SDK_ROOT/sdks/sfossdk" "$PLATFORM_SDK_ROOT/targets" "$PLATFORM_SDK_ROOT/toolings"
         local chroot_tar="$dl_dir/$(basename "$chroot_url")"
         [[ -s "$chroot_tar" ]] || curl -fSL -o "$chroot_tar" "$chroot_url"
         sudo tar --numeric-owner -p -xjf "$chroot_tar" -C "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+        if [[ -n "$remote_lastmod" ]]; then
+            printf '%s\n' "$remote_lastmod" | sudo tee "$chroot_stamp" >/dev/null || true
+        fi
         rm -f "$chroot_tar"
     fi
 
@@ -519,6 +581,7 @@ ensure_platform_sdk() {
 }
 
 stage_sdk() {
+    resolve_latest_sailfish_release
     ensure_platform_sdk
     local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
 
@@ -587,7 +650,9 @@ PY
     "$sdk_chroot" bash -lc "
         set -euo pipefail
         export ANDROID_ROOT='/parentroot${TREE_ROOT}'
+        export RELEASE='${RELEASE}'
         source \"\$ANDROID_ROOT/droid-config-realme-sm7125-common/hadk.env-${HABUILD_DEVICE}\"
+        export RELEASE='${RELEASE}'
         cd \"\$ANDROID_ROOT\"
         if [ ! -e /srv/mer/targets/\${VENDOR}-\${DEVICE}-\${PORT_ARCH}/usr/bin/python ] && [ -e /srv/mer/targets/\${VENDOR}-\${DEVICE}-\${PORT_ARCH}/usr/bin/python3 ]; then
             sudo ln -sf python3 /srv/mer/targets/\${VENDOR}-\${DEVICE}-\${PORT_ARCH}/usr/bin/python
@@ -646,9 +711,16 @@ stage_package() {
         echo "ERROR: No Sailfish OS rootfs tarball found under $TREE_ROOT/SailfishOS*-${DEVICE}*/" >&2
         exit 1
     fi
-    local stamp out_zip stage
+    local stamp pkg_release out_zip stage tar_base
+    tar_base="$(basename "$rootfs_tar")"
+    pkg_release="${tar_base#"sfe-${DEVICE}-"}"
+    pkg_release="${pkg_release%"${EXTRA_NAME}.tar.bz2"}"
+    if [[ -z "$pkg_release" || "$pkg_release" == "$tar_base" ]]; then
+        resolve_latest_sailfish_release
+        pkg_release="$RELEASE"
+    fi
     stamp="$(date +%Y%m%d)"
-    out_zip="$out_dir/SailfishOS-${RELEASE}-Hybris18.1-${HABUILD_DEVICE}-${stamp}-recovery.zip"
+    out_zip="$out_dir/SailfishOS-${pkg_release}-Hybris18.1-${HABUILD_DEVICE}-${stamp}-recovery.zip"
     stage="$TREE_ROOT/.sfos_pkg_stage_${HABUILD_DEVICE}"
     rm -rf "$stage"
     mkdir -p "$stage/META-INF/com/google/android" "$stage/images"
@@ -666,7 +738,7 @@ stage_package() {
 EOF
 
     sed \
-        -e "s|__RELEASE__|${RELEASE}|g" \
+        -e "s|__RELEASE__|${pkg_release}|g" \
         -e "s|__DEVICE__|${HABUILD_DEVICE}|g" \
         -e "s|__MIN_KB__|${min_kb}|g" \
         "$SCRIPT_DIR/templates/update-binary.sh.tmpl" \
@@ -674,7 +746,7 @@ EOF
     chmod 0755 "$stage/META-INF/com/google/android/update-binary"
 
     sed \
-        -e "s|__RELEASE__|${RELEASE}|g" \
+        -e "s|__RELEASE__|${pkg_release}|g" \
         -e "s|__DEVICE__|${HABUILD_DEVICE}|g" \
         "$SCRIPT_DIR/templates/FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl" \
         > "$stage/FLASH_INSTRUCTIONS.txt"
