@@ -5,7 +5,8 @@
 #
 # Usage (from the hybris-18.1 source root):
 #   ./droid-config-realme-sm7125-common/build.sh [-d <RMX2061|RMX2170|RMX3081>]
-#       [--variant <user|userdebug>] [--hal-only | --sdk-only | --package-only]
+#       [--variant <user|userdebug>] [--rebuild-system] [--refresh-sdk]
+#       [--hal-only | --sdk-only | --package-only]
 
 set -euo pipefail
 
@@ -14,7 +15,10 @@ TREE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET_CODENAME="RMX2170"
 export BUILD_VARIANT="${BUILD_VARIANT:-userdebug}"
 MODE="all"
+REBUILD_SYSTEM="${FORCE_REBUILD_SYSTEM:-0}"
+REFRESH_SDK="${SFOS_REFRESH_SDK:-0}"
 PLATFORM_SDK_ROOT="${PLATFORM_SDK_ROOT:-$TREE_ROOT/sailfishos}"
+_SYNCED_HELPER_REPOS=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -25,6 +29,14 @@ while [[ $# -gt 0 ]]; do
         --variant)
             export BUILD_VARIANT="$2"
             shift 2
+            ;;
+        --rebuild-system)
+            REBUILD_SYSTEM=1
+            shift
+            ;;
+        --refresh-sdk)
+            REFRESH_SDK=1
+            shift
             ;;
         --hal-only)
             MODE="hal"
@@ -39,11 +51,54 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         *)
-            echo "Usage: $0 [-d <codename>] [--variant <user|userdebug>] [--hal-only|--sdk-only|--package-only]" >&2
+            echo "Usage: $0 [-d <codename>] [--variant <user|userdebug>] [--rebuild-system] [--refresh-sdk] [--hal-only|--sdk-only|--package-only]" >&2
             exit 1
             ;;
     esac
 done
+
+sync_helper_repo() {
+    local dir="$1" url="$2"
+    case " $_SYNCED_HELPER_REPOS " in
+        *" $dir "*) return 0 ;;
+    esac
+    if [[ ! -d "$dir/.git" ]]; then
+        echo ">>> Cloning $url -> $dir"
+        git clone --depth=1 "$url" "$dir"
+    elif [[ "${SFOS_OFFLINE:-0}" != "1" ]]; then
+        echo ">>> Updating $dir from $url"
+        local remote="origin"
+        git -C "$dir" remote get-url origin >/dev/null 2>&1 || remote="$url"
+        if git -C "$dir" fetch --depth=1 "$remote"; then
+            git -C "$dir" reset --hard FETCH_HEAD
+            git -C "$dir" clean -fd
+        else
+            echo "WARNING: failed to fetch $url; keeping existing checkout in $dir" >&2
+        fi
+    fi
+    _SYNCED_HELPER_REPOS="${_SYNCED_HELPER_REPOS} $dir"
+}
+
+compute_pass1_stamp() {
+    local r p
+    {
+        printf 'variant=%s\n' "$BUILD_VARIANT"
+        printf 'target=%s\n' "$HABUILD_TARGET"
+        for r in \
+            "bionic" "build/make" "build/soong" \
+            "frameworks/av" "frameworks/base" "frameworks/native" "system/core" \
+            "device/realme/${HABUILD_DEVICE}" "device/realme/sm7125-common" \
+            "vendor/realme/${HABUILD_DEVICE}" "vendor/realme/sm7125-common" \
+            "kernel/realme/sm7125"; do
+            printf 'repo:%s=%s\n' "$r" "$(git -C "$TREE_ROOT/$r" rev-parse HEAD 2>/dev/null || echo missing)"
+        done
+        for p in "$@"; do
+            if [[ -f "$p" ]]; then
+                sha256sum "$p" | awk -v n="$(basename "$p")" '{print "patch:" n "=" $1}'
+            fi
+        done
+    } | sha256sum | awk '{print $1}'
+}
 
 HADK_ENV="$SCRIPT_DIR/hadk.env-${TARGET_CODENAME}"
 if [[ ! -f "$HADK_ENV" ]]; then
@@ -55,6 +110,8 @@ source "$HADK_ENV"
 
 stage_hal() {
     cd "$TREE_ROOT"
+    local hal_marker="$TREE_ROOT/out/.hal_done_sailfish_${HABUILD_DEVICE}"
+    rm -f "$hal_marker"
     local ds_img_dir="$TREE_ROOT/out/droid-system-imgs/${HABUILD_DEVICE}"
     local out_dir="$TREE_ROOT/out/target/product/${HABUILD_DEVICE}"
     local dummy_anim="$TREE_ROOT/.sfos_dummy_bootanimation.zip"
@@ -62,17 +119,45 @@ stage_hal() {
         python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1],"w").close()' "$dummy_anim"
     fi
 
+    local pass1_patches=(
+        "$SCRIPT_DIR/patches/0001-build-make-fs-config-generator-py3.patch"
+        "$SCRIPT_DIR/patches/0003-frameworks-av-allow-codec2-without-omx.patch"
+        "$SCRIPT_DIR/patches/0004-frameworks-av-disable-slow-jpeg-mode.patch"
+        "$SCRIPT_DIR/patches/0005-frameworks-av-allow-graphic-metadata-buffer-64bit.patch"
+        "$SCRIPT_DIR/patches/0006-frameworks-av-split-sps-pps-from-idr-codecconfig.patch"
+    )
+    local stamp_file="$ds_img_dir/.pass1_stamp"
+    local pass1_stamp
+    pass1_stamp="$(compute_pass1_stamp "${pass1_patches[@]}")"
+
     local need_ds_imgs=0
-    for part in system vendor odm product system_ext; do
-        if [[ ! -s "$ds_img_dir/${part}.img" ]]; then
-            need_ds_imgs=1
-            break
-        fi
-    done
+    if [[ "$REBUILD_SYSTEM" -eq 1 ]]; then
+        need_ds_imgs=1
+    else
+        for part in system vendor odm product system_ext; do
+            if [[ ! -s "$ds_img_dir/${part}.img" ]]; then
+                need_ds_imgs=1
+                break
+            fi
+        done
+    fi
 
     local hybris_patched=0
     if git -C "$TREE_ROOT/bionic" log -n 30 --format=%s 2>/dev/null | grep -qF "(hybris) Add support for get and list of properties."; then
         hybris_patched=1
+    fi
+
+    if [[ "$need_ds_imgs" -eq 0 ]]; then
+        local cached_stamp
+        cached_stamp="$(cat "$stamp_file" 2>/dev/null || true)"
+        if [[ "$cached_stamp" != "$pass1_stamp" ]]; then
+            if [[ "$hybris_patched" -eq 0 ]]; then
+                echo ">>> Pass 1 inputs changed (or stamp missing); rebuilding droid-system images..."
+                need_ds_imgs=1
+            else
+                echo "WARNING: Pass 1 stamp differs from current HEAD (hybris-patches already applied); reusing cached droid-system images." >&2
+            fi
+        fi
     fi
 
     # Pass 1: Build stock LineageOS 18.1 images (system/vendor/odm/product/system_ext) WITHOUT hybris-patches,
@@ -87,13 +172,6 @@ stage_hal() {
         if [[ -L "$TREE_ROOT/external/chromium-webview/Android.mk" && ! -e "$TREE_ROOT/external/chromium-webview/Android.mk" ]]; then
             rm -f "$TREE_ROOT/external/chromium-webview/Android.mk"
         fi
-        local pass1_patches=(
-            "$SCRIPT_DIR/patches/0001-build-make-fs-config-generator-py3.patch"
-            "$SCRIPT_DIR/patches/0003-frameworks-av-allow-codec2-without-omx.patch"
-            "$SCRIPT_DIR/patches/0004-frameworks-av-disable-slow-jpeg-mode.patch"
-            "$SCRIPT_DIR/patches/0005-frameworks-av-allow-graphic-metadata-buffer-64bit.patch"
-            "$SCRIPT_DIR/patches/0006-frameworks-av-split-sps-pps-from-idr-codecconfig.patch"
-        )
         local applied_pass1=()
         for p in "${pass1_patches[@]}"; do
             if [[ -f "$p" ]] && ! patch -p1 -R --dry-run -s -f -i "$p" >/dev/null 2>&1; then
@@ -117,6 +195,7 @@ stage_hal() {
         for part in system vendor odm product system_ext; do
             cp -f "$out_dir/${part}.img" "$ds_img_dir/${part}.img"
         done
+        printf '%s\n' "$pass1_stamp" > "$stamp_file"
         # Restore repos before hybris-patches runs git am (Pass 2 re-applies via apply-patches.sh).
         for p in "${applied_pass1[@]}"; do
             patch -p1 -R -s -f -i "$p"
@@ -139,8 +218,8 @@ stage_hal() {
     local fpd_dir="$TREE_ROOT/hybris/mw/sailfish-fpd-community"
     local fcrypt_dir="$TREE_ROOT/external/fake_crypt"
     mkdir -p "$TREE_ROOT/hybris/mw"
-    [[ -d "$fpd_dir/.git" ]] || git clone --depth=1 https://github.com/sailfishos-open/sailfish-fpd-community.git "$fpd_dir"
-    [[ -d "$fcrypt_dir/.git" ]] || git clone --depth=1 https://github.com/erfanoabdi/fake_crypt.git "$fcrypt_dir"
+    sync_helper_repo "$fpd_dir" "https://github.com/sailfishos-open/sailfish-fpd-community.git"
+    sync_helper_repo "$fcrypt_dir" "https://github.com/erfanoabdi/fake_crypt.git"
 
     echo ">>> Applying SM7125 Sailfish OS patches"
     bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT"
@@ -179,6 +258,8 @@ PY
     HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
 
     local dm_ver="0.20260508.1"
+    mkdir -p "$TREE_ROOT/rpm"
+    sync_helper_repo "$TREE_ROOT/rpm/dhd" "https://github.com/mer-hybris/droid-hal-device.git"
     HABUILD_DEVICE="$HABUILD_DEVICE" bash "$TREE_ROOT/rpm/dhd/helpers/pack_source_droidmedia-localbuild.sh" "$dm_ver"
     mkdir -p "$TREE_ROOT/hybris/mw/droidmedia-localbuild/rpm"
     cp -f "$TREE_ROOT/rpm/dhd/helpers/droidmedia-localbuild.spec" "$TREE_ROOT/hybris/mw/droidmedia-localbuild/rpm/droidmedia.spec"
@@ -188,17 +269,19 @@ PY
         -e "s/@DEVICE@/${HABUILD_DEVICE}/" \
         "$TREE_ROOT/hybris/mw/droidmedia-localbuild/rpm/droidmedia.spec"
     mv -f "$TREE_ROOT/hybris/mw/droidmedia-${dm_ver}.tgz" "$TREE_ROOT/hybris/mw/droidmedia-localbuild/"
+    mkdir -p "$TREE_ROOT/out"
+    printf 'os_type=sailfish\ndevice=%s\nvariant=%s\n' "$HABUILD_DEVICE" "$BUILD_VARIANT" > "$hal_marker"
 }
 
 prepare_droid_system() {
-    export PATH="$PATH:/usr/sbin:/sbin"
+    export PATH="$TREE_ROOT/out/host/linux-x86/bin:$PATH:/usr/sbin:/sbin"
     local ds_dir="$TREE_ROOT/hybris/droid-system"
     local dsd_dir="$ds_dir/droid-system-device"
     local out_dir="$TREE_ROOT/out/target/product/${HABUILD_DEVICE}"
     local spec="$ds_dir/rpm/droid-system-${DEVICE}.spec"
 
     mkdir -p "$ds_dir/rpm" "$ds_dir/sparse/system_root"
-    [[ -d "$dsd_dir/.git" ]] || git clone --depth=1 https://github.com/mer-hybris/droid-system-device.git "$dsd_dir"
+    sync_helper_repo "$dsd_dir" "https://github.com/mer-hybris/droid-system-device.git"
     cp -f "$SCRIPT_DIR/rpm/droid-system-sm7125.inc" "$ds_dir/rpm/droid-system-sm7125.inc"
     cp -f "$SCRIPT_DIR/rpm/droid-system-${DEVICE}.spec" "$spec"
 
@@ -345,17 +428,104 @@ EOF
     [[ -d "$ds_dir/.git" ]] || git -C "$ds_dir" init -q
 }
 
-stage_sdk() {
+ensure_platform_sdk() {
     local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
-    if [[ ! -x "$sdk_chroot" ]]; then
-        echo "ERROR: Sailfish Platform SDK not found at $sdk_chroot" >&2
-        exit 1
+    local dl_dir="$TREE_ROOT/.sfos-sdk-downloads"
+    local chroot_url="https://releases.sailfishos.org/sdk/installers/latest/Jolla-latest-SailfishOS_Platform_SDK_Chroot-i486.tar.bz2"
+    local tooling_name="SailfishOS-${RELEASE}"
+    local target_name="${VENDOR}-${DEVICE}-${PORT_ARCH}"
+    local tooling_url="https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${RELEASE}-Sailfish_SDK_Tooling-i486.tar.7z"
+    local target_url="https://releases.sailfishos.org/sdk/targets/Sailfish_OS-${RELEASE}-Sailfish_SDK_Target-${PORT_ARCH}.tar.7z"
+
+    if [[ "$REFRESH_SDK" -eq 1 || ! -x "$sdk_chroot" ]]; then
+        echo ">>> Installing Sailfish Platform SDK at $sdk_chroot..."
+        mkdir -p "$dl_dir"
+        if [[ "$REFRESH_SDK" -eq 1 && -d "$PLATFORM_SDK_ROOT/sdks/sfossdk" ]]; then
+            sudo rm -rf "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+        fi
+        sudo mkdir -p "$PLATFORM_SDK_ROOT/sdks/sfossdk" "$PLATFORM_SDK_ROOT/targets" "$PLATFORM_SDK_ROOT/toolings"
+        local chroot_tar="$dl_dir/$(basename "$chroot_url")"
+        [[ -s "$chroot_tar" ]] || curl -fSL -o "$chroot_tar" "$chroot_url"
+        sudo tar --numeric-owner -p -xjf "$chroot_tar" -C "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+        rm -f "$chroot_tar"
     fi
 
+    export PLATFORM_SDK_ROOT
+    local existing_list need_tooling=1 need_target=1 need_tools=1 recreate_target=0 recreate_tooling=0
+    if "$sdk_chroot" bash -lc "rpm -q android-tools-hadk kmod createrepo_c >/dev/null 2>&1"; then
+        need_tools=0
+    fi
+    existing_list="$("$sdk_chroot" bash -lc "sdk-assistant list 2>/dev/null || true")"
+    # sdk-assistant prefixes target entries with Unicode box-drawing chars (e.g. "└─realme-...").
+    if [[ "$REFRESH_SDK" -eq 0 ]] && { [[ -d "$PLATFORM_SDK_ROOT/toolings/$tooling_name" ]] || printf '%s\n' "$existing_list" | grep -qF "$tooling_name"; }; then
+        need_tooling=0
+    elif [[ "$REFRESH_SDK" -eq 1 && -d "$PLATFORM_SDK_ROOT/toolings/$tooling_name" ]]; then
+        recreate_tooling=1
+    fi
+    if [[ "$REFRESH_SDK" -eq 0 ]] && { [[ -d "$PLATFORM_SDK_ROOT/targets/$target_name" ]] || printf '%s\n' "$existing_list" | grep -qF "$target_name"; }; then
+        local target_rel=""
+        if [[ -f "$PLATFORM_SDK_ROOT/targets/$target_name/etc/sailfish-release" ]]; then
+            target_rel="$(sed -n 's/^VERSION_ID=//p' "$PLATFORM_SDK_ROOT/targets/$target_name/etc/sailfish-release" | head -n1 | tr -d '"')"
+        fi
+        if [[ "$target_rel" == "$RELEASE" ]]; then
+            need_target=0
+        else
+            echo ">>> Installed SDK target $target_name is '${target_rel:-unknown}', expected '$RELEASE'; recreating..."
+            recreate_target=1
+        fi
+    elif [[ "$REFRESH_SDK" -eq 1 && -d "$PLATFORM_SDK_ROOT/targets/$target_name" ]]; then
+        recreate_target=1
+    fi
+
+    if [[ "$need_tools" -eq 0 && "$need_tooling" -eq 0 && "$need_target" -eq 0 ]]; then
+        return 0
+    fi
+
+    mkdir -p "$dl_dir"
+    local tooling_tar="$dl_dir/$(basename "$tooling_url")"
+    local target_tar="$dl_dir/$(basename "$target_url")"
+    if [[ "$need_tooling" -eq 1 && ! -s "$tooling_tar" ]]; then
+        echo ">>> Downloading $tooling_name tooling..."
+        curl -fSL -o "$tooling_tar" "$tooling_url"
+    fi
+    if [[ "$need_target" -eq 1 && ! -s "$target_tar" ]]; then
+        echo ">>> Downloading $target_name ($RELEASE) target..."
+        curl -fSL -o "$target_tar" "$target_url"
+    fi
+
+    "$sdk_chroot" bash -lc "
+        set -euo pipefail
+        if [ '$need_tools' = '1' ]; then
+            sudo zypper --non-interactive ref || true
+            sudo zypper --non-interactive --no-refresh install android-tools-hadk kmod createrepo_c || \
+                sudo zypper --non-interactive install android-tools-hadk kmod createrepo_c || true
+            rpm -q android-tools-hadk kmod createrepo_c >/dev/null
+        fi
+        if [ '$recreate_target' = '1' ]; then
+            sdk-assistant --non-interactive target remove '$target_name' || true
+        fi
+        if [ '$recreate_tooling' = '1' ]; then
+            sdk-assistant --non-interactive tooling remove '$tooling_name' || true
+        fi
+        if [ '$need_tooling' = '1' ]; then
+            sdk-assistant --non-interactive create '$tooling_name' '/parentroot$tooling_tar'
+        fi
+        if [ '$need_target' = '1' ]; then
+            sdk-assistant --non-interactive create '$target_name' '/parentroot$target_tar' --tooling '$tooling_name'
+        fi
+        sdk-assistant list
+    "
+    rm -rf "$dl_dir"
+}
+
+stage_sdk() {
+    ensure_platform_sdk
+    local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
+
     mkdir -p "$TREE_ROOT/rpm" "$TREE_ROOT/hybris/droid-configs/rpm" "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/rpm"
-    [[ -d "$TREE_ROOT/rpm/dhd/.git" ]] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-device.git "$TREE_ROOT/rpm/dhd"
-    [[ -d "$TREE_ROOT/hybris/droid-configs/droid-configs-device/.git" ]] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-configs.git "$TREE_ROOT/hybris/droid-configs/droid-configs-device"
-    [[ -d "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/droid-hal-version/.git" ]] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-version.git "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/droid-hal-version"
+    sync_helper_repo "$TREE_ROOT/rpm/dhd" "https://github.com/mer-hybris/droid-hal-device.git"
+    sync_helper_repo "$TREE_ROOT/hybris/droid-configs/droid-configs-device" "https://github.com/mer-hybris/droid-hal-configs.git"
+    sync_helper_repo "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/droid-hal-version" "https://github.com/mer-hybris/droid-hal-version.git"
 
     # With OVERRIDE_TARGET_FLATTEN_APEX=true on Android 11, bionic lives under system/apex/com.android.runtime
     # (no .release suffix). Teach droid-hal-device.inc to check that path before falling back to system/lib/bionic.
@@ -400,6 +570,16 @@ PY
 
     prepare_droid_system
 
+    # gcp_script syncs with --no-tags, which leaves external/libhybris as a complete clone
+    # with no tags; dhd's get_package_version() then fails running `git fetch --unshallow`.
+    if git -C "$TREE_ROOT/external/libhybris" rev-parse --git-dir >/dev/null 2>&1 \
+        && [[ -z "$(git -C "$TREE_ROOT/external/libhybris" tag -l 2>/dev/null)" ]]; then
+        local libh_remote
+        libh_remote="$(git -C "$TREE_ROOT/external/libhybris" remote | head -n1 || true)"
+        echo ">>> Fetching tags for external/libhybris (required by dhd get_package_version)..."
+        git -C "$TREE_ROOT/external/libhybris" fetch --tags --no-recurse-submodules "${libh_remote:-https://github.com/mer-hybris/libhybris.git}"
+    fi
+
     for r in "$TREE_ROOT/rpm" "$TREE_ROOT/hybris/droid-configs" "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}"; do
         [[ -d "$r/.git" ]] || git -C "$r" init -q
     done
@@ -422,11 +602,21 @@ PY
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-biometry-fp.spec --do-not-install
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-fake-crypt.spec --do-not-install
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp || true
+        # Run --mw before sailfish-fpd-community and --configs so ssu/SDK repos,
+        # libhybris-devel, and pkgconfig(android-headers) are already built/installed.
+        yes a | bash rpm/dhd/helpers/build_packages.sh --mw || true
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version || true
+        MTP_SHIM_SRC=\"\$ANDROID_ROOT/droid-config-realme-sm7125-common/mtp-nofalloc/sm7125_mtp_nofalloc.c\"
+        if [ -f \"\$MTP_SHIM_SRC\" ]; then
+            mkdir -p \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64\"
+            sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" gcc -O2 -shared -fPIC -Wall -Wextra -Werror \
+                -o \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64/libsm7125mtp-nofalloc.so\" \
+                \"\$MTP_SHIM_SRC\" -pthread -ldl
+        fi
         if [ "${has_udfps}" = "1" ]; then
             PLUGIN_SRC=\"\$ANDROID_ROOT/droid-config-realme-sm7125-common/device-overlays/udfps/qml-plugin\"
             if [ -f \"\$PLUGIN_SRC/sm7125udfps.pro\" ]; then
-                sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel || true
+                sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel qt5-qtdeclarative-qtquick-devel || true
                 PLUGIN_BUILD=\"\$HOME/sm7125udfps-build\"
                 rm -rf \"\$PLUGIN_BUILD\" && mkdir -p \"\$PLUGIN_BUILD\"
                 sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" bash -c \"cd '\$PLUGIN_BUILD' && (qmake-qt5 '\$PLUGIN_SRC/sm7125udfps.pro' 2>/dev/null || qmake '\$PLUGIN_SRC/sm7125udfps.pro') && make -j\\\$(nproc)\"
@@ -435,7 +625,6 @@ PY
             fi
         fi
         bash rpm/dhd/helpers/build_packages.sh --configs
-        yes a | bash rpm/dhd/helpers/build_packages.sh --mw || true
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution \
             droid-system-\${DEVICE} \
             droidmedia gstreamer1.0-droid droidmedia-flashlight jolla-settings-system-flashlight \
@@ -490,6 +679,7 @@ EOF
         "$SCRIPT_DIR/templates/FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl" \
         > "$stage/FLASH_INSTRUCTIONS.txt"
 
+    rm -f "$out_zip"
     (cd "$stage" && zip -r -1 "$out_zip" META-INF images sailfishos-rootfs.tar.bz2 FLASH_INSTRUCTIONS.txt)
     rm -rf "$stage"
     echo ">>> Recovery-flashable Sailfish OS zip ready: $out_zip"

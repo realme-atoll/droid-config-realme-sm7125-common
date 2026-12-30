@@ -1,16 +1,13 @@
-# Shared Sailfish OS 5.2 HADK adaptation pattern for Realme SM7125
+# Shared Sailfish OS 5.2 HADK adaptation pattern body for Realme SM7125
+# Included by per-device patterns-sailfish-device-adaptation-<device>.inc wrappers.
 
-%package -n patterns-sailfish-device-adaptation-%{device}
-Summary: Jolla HW Adaptation %{device}
 Requires: droid-hal-%{device}
 Requires: droid-hal-%{device}-img-boot
-Requires: droid-hal-%{device}-kernel-modules
 Requires: droid-config-%{device}-sailfish
 Requires: droid-config-%{device}-pulseaudio-settings
 Requires: droid-config-%{device}-policy-settings
 Requires: droid-config-%{device}-preinit-plugin
 Requires: droid-config-%{device}-flashing
-Requires: droid-config-%{device}-bluez5
 Requires: droid-hal-version-%{device}
 
 # Complete Android 11 base (system/vendor/odm/product/system_ext) via droid-system

@@ -73,14 +73,29 @@ flash_img() {
 flash_img "images/boot.img" "/dev/block/by-name/boot" "boot (hybris-boot)"
 flash_img "images/dtbo.img" "/dev/block/by-name/dtbo" "dtbo"
 
-ensure_dummy_super_parts() {
+reset_super_parts() {
     [ -e /dev/block/by-name/super ] || return 0
     command -v lptools >/dev/null 2>&1 || return 0
+    ui_print "- Clearing logical partitions in super..."
+    for mp in $(awk '$1 ~ "^/dev/block/(mapper/|dm-)" && $2 != "/data" && $2 != "/sdcard" {print $2}' /proc/mounts 2>/dev/null); do
+        umount "$mp" >/dev/null 2>&1 || umount -l "$mp" >/dev/null 2>&1 || true
+    done
+    if [ -d /dev/block/mapper ]; then
+        for d in /dev/block/mapper/*; do
+            n="$(basename "$d")"
+            case "$n" in
+                control|by-uuid|userdata|metadata|swap|super|'*') continue ;;
+            esac
+            lptools unmap "$n" >/dev/null 2>&1 || true
+            lptools remove "$n" >/dev/null 2>&1 || true
+        done
+    fi
+    for p in system system_ext product vendor odm vendor_dlkm odm_dlkm system_dlkm my_product my_engineering my_stock my_heytap my_company my_carrier my_region my_preload my_bigball my_manifest my_custom my_version; do
+        lptools unmap "$p" >/dev/null 2>&1 || true
+        lptools remove "$p" >/dev/null 2>&1 || true
+    done
     DUMMY_SIZE=16777216
     for part in system system_ext product vendor odm; do
-        if [ -e "/dev/block/mapper/$part" ] || lptools map "$part" >/dev/null 2>&1; then
-            continue
-        fi
         FREE_BYTES=$(lptools free 2>/dev/null | awk '/^Free space:/ {print $3; exit}')
         case "$FREE_BYTES" in
             ''|*[!0-9]*) FREE_BYTES=0 ;;
@@ -97,7 +112,7 @@ ensure_dummy_super_parts() {
         fi
     done
 }
-ensure_dummy_super_parts
+reset_super_parts
 
 # Remove stale debug logs left on /cache by older debug hybris-boot images so
 # recovery log compression (pigz) does not hit ENOSPC.

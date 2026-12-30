@@ -11,7 +11,7 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
 - `hadk.env-<CODENAME>` — per-device HADK environment (`VENDOR`, `DEVICE`, `PORT_ARCH`, `HABUILD_TARGET`, `HYBRIS_TARGETS`, `DEVICE_OVERLAYS`, `RELEASE`, `EXTRA_NAME`)
 - `fixup-mountpoints` — `hybris-boot` mountpoint fixups (`userdata` → `sda12` for `RMX2061`/`RMX2170`/`RMX3081`)
 - `rpm/` — shared `droid-{hal,system,config,hal-version}-sm7125.inc` included by minimal per-device `.spec` files (`%define have_udfps 1` enables the UDFPS trigger only on `rmx2170`/`rmx3081`)
-- `patterns/` — shared `patterns-sailfish-device-{adaptation,configuration}-sm7125.inc` parameterized by `%{device}`
+- `patterns/` — shared `patterns-sailfish-device-{adaptation,configuration}-sm7125.inc` plus per-device `patterns-sailfish-device-adaptation-<device>.inc` wrappers (literal `kernel-modules` / `bluez5` `Requires:` for `dhd/helpers/build_packages.sh`)
 - `sparse/` — common Sailfish rootfs overlay:
   - `/system_root/*` bind-mounts, physical UFS firmware mounts, `SELINUX=permissive`, `gbinder.conf`, `usb-moded` configfs + MTP mode, `sm7125-wlan-init.service`, `droid-hal-early-init.sh`, `droid-hal-startup.sh`, `stune-fix.sh`, `/lib/udev/rules.d/99-sm7125-leds.rules`, `overrides.rc`, `init_device.rc`, `disabled_services*.rc`
   - `usr/lib/sm7125/qmlpatch.py` — shared atomic, idempotent QML patch helper
@@ -35,14 +35,26 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
   - `0008-fake-crypt-keymaster41.patch` — Keymaster 4.1 support for `external/fake_crypt` on Android 11
   - `0009-sailfish-fpd-community-user0-fpdata.patch` — force Android user `0` and `/data/vendor_de/0/fpdata` for Oplus Goodix FP HAL
 - `templates/` — standalone `update-binary.sh.tmpl` and `FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl`
-- `build.sh` — standalone builder (`./droid-config-realme-sm7125-common/build.sh [-d <codename>] [--variant <user|userdebug>] [--hal-only | --sdk-only | --package-only]`)
+- `build.sh` — standalone builder (`./droid-config-realme-sm7125-common/build.sh [-d <codename>] [--variant <user|userdebug>] [--rebuild-system] [--refresh-sdk] [--hal-only | --sdk-only | --package-only]`)
 
-## Build Workflow
-1. Run from the `hybris-18.1` source root (or via `gcp_script --linux sailfish --dev <codename>`):
-   `PLATFORM_SDK_ROOT=$PWD/sailfishos ./droid-config-realme-sm7125-common/build.sh -d <codename> --variant user`
-2. Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with patches `0001`, `0003`–`0006`).
-3. Pass 2 clones `sailfish-fpd-community` + `fake_crypt`, applies `hybris-patches` and `patches/0001`–`0009`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
-4. Packages `out/target/product/<codename>/SailfishOS-5.2.0.23-Hybris18.1-<codename>-*-recovery.zip` (creates 16 MiB dummy ext4 logical partitions in `super` only for missing `system`/`system_ext`/`product`/`vendor`/`odm` entries).
+## Standalone Build From Scratch (no `gcp_script` required)
+Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl`, `python3`, `patch`, `rsync`, `zip`, `sudo` (loop-mount + SDK chroot), and `libcap2-bin` (`getcap`, optional).
+
+1. Initialize and sync the Hybris 18.1 source tree + device manifest:
+   ```bash
+   mkdir -p hybris && cd hybris
+   repo init -u https://github.com/mer-hybris/android.git -b hybris-18.1 --git-lfs
+   git clone -b hybris/18.1 https://github.com/realme-atoll/<CODENAME>-manifest.git .repo/local_manifests
+   repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
+   ```
+2. Run the standalone builder (auto-installs/updates helper repos, Sailfish Platform SDK, tooling, and target matching `RELEASE` in `hadk.env-<CODENAME>`):
+   ```bash
+   ./droid-config-realme-sm7125-common/build.sh -d <CODENAME> --variant user
+   ```
+   - Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with patches `0001`, `0003`–`0006`) and stamps `out/droid-system-imgs/<CODENAME>/.pass1_stamp`, rebuilding automatically whenever Pass 1 inputs or `BUILD_VARIANT` change (or with `--rebuild-system`).
+   - Pass 2 clones/updates `sailfish-fpd-community`, `fake_crypt`, and `rpm/dhd`, applies `hybris-patches` and `patches/0001`–`0009`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
+   - SDK stage updates `droid-system-device`, `droid-hal-configs`, and `droid-hal-version`, recreates the SDK target automatically if its `VERSION_ID` differs from `RELEASE` (or with `--refresh-sdk`), builds RPMs/rootfs, and packages `out/target/product/<CODENAME>/SailfishOS-5.2.0.23-Hybris18.1-<CODENAME>-*-recovery.zip` (creates 16 MiB dummy ext4 logical partitions in `super` only for missing `system`/`system_ext`/`product`/`vendor`/`odm` entries).
+   - Set `SFOS_OFFLINE=1` to skip helper repo fetches during offline rebuilds.
 
 ## Flashing (Official HADK `/data/.stowaways/sailfishos` Flow)
 - **Clean flash:** **Format Data FIRST** (unencrypted, mounted) → Flash `SailfishOS-*-recovery.zip` (do **not** format data after) → Reboot.

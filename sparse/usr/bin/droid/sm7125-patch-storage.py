@@ -52,11 +52,26 @@ MASS_STORAGE_REPLACEMENTS = [
     ),
 ]
 
+MTP_MAIN_STORAGE_PATH = "/etc/fsstorage.d/main-storage-conf.xml"
+MTP_MAIN_STORAGE_REPLACEMENTS = [
+    (
+        '<storage name="media" path="%h" description="Mass storage">',
+        '<storage name="media" path="%h" description="Internal storage">',
+    ),
+]
+
 
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else MEM_INFO_PATH
     patch_file(path, LABEL, MARKER, FLASH_REPLACEMENTS)
     patch_file(path, LABEL, "PartitionModel.Mass", MASS_STORAGE_REPLACEMENTS)
+    if len(sys.argv) <= 1:
+        patch_file(
+            MTP_MAIN_STORAGE_PATH,
+            LABEL,
+            'description="Internal storage"',
+            MTP_MAIN_STORAGE_REPLACEMENTS,
+        )
     return 0
 
 

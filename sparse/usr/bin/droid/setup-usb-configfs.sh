@@ -1,5 +1,7 @@
 #!/bin/sh
-# Fallback: create /config/usb_gadget/g1 for usb-moded if Android USB rc did not initialize it.
+# Prepare /config/usb_gadget/g1 with configs/b.1 for usb-moded.
+# hybris-boot's init-debug leaves configs/c.1 (rndis.usb0) bound to UDC, which
+# blocks creating configs/b.1 with EBUSY on Qualcomm configfs kernels.
 
 if ! grep -q ' /config ' /proc/mounts; then
     mkdir -p /config
@@ -7,7 +9,25 @@ if ! grep -q ' /config ' /proc/mounts; then
 fi
 
 G=/config/usb_gadget/g1
-mkdir -p "$G" "$G/strings/0x409" "$G/configs/b.1/strings/0x409" 2>/dev/null || exit 0
+mkdir -p "$G" 2>/dev/null || exit 0
+
+if [ ! -d "$G/configs/b.1" ]; then
+    if [ -w "$G/UDC" ] && [ -n "$(cat "$G/UDC" 2>/dev/null)" ]; then
+        echo "" > "$G/UDC" 2>/dev/null || true
+    fi
+    if [ -d "$G/configs/c.1" ]; then
+        for s in "$G/configs/c.1/"*; do
+            [ -L "$s" ] && rm -f "$s" 2>/dev/null || true
+        done
+        [ -L "$G/os_desc/c.1" ] && rm -f "$G/os_desc/c.1" 2>/dev/null || true
+        for s in "$G/configs/c.1/strings/"*; do
+            [ -d "$s" ] && rmdir "$s" 2>/dev/null || true
+        done
+        rmdir "$G/configs/c.1" 2>/dev/null || true
+    fi
+fi
+
+mkdir -p "$G/strings/0x409" "$G/configs/b.1/strings/0x409" 2>/dev/null || exit 0
 
 echo 0x0200 > "$G/bcdUSB" 2>/dev/null || true
 echo 0x22d9 > "$G/idVendor" 2>/dev/null || true

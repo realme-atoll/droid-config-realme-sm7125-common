@@ -43,6 +43,7 @@ COMPOSITOR_REPLACEMENTS = [
         "        visible: !lockScreenLayerItem.showingLockCodeEntry"
         " && !launcherLayerItem.exposed"
         " && !topMenuLayerItem.exposed\n"
+        "        onVisibleChanged: if (!visible && item) item.releaseHbm(false)\n"
         '        source: "file:///usr/share/sm7125-udfps/UdfpsOverlay.qml"\n'
         "    }\n"
         "}\n",
