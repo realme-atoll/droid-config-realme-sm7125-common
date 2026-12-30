@@ -39,13 +39,6 @@ for lib in libqtigef.so soundfx/libqcompostprocbundle.so soundfx/libqcomvisualiz
     fi
 done
 
-# RMX2170/RMX3081 media_profiles_vendor.xml skips cameraId="3", causing
-# MediaProfiles.cpp:642 CHECK(refIndex != -1) to abort minimediaservice.
-if [ -f /vendor/etc/media_profiles.xml ] && [ -f /vendor/etc/media_profiles_vendor.xml ] \
-        && ! grep -q 'cameraId="3"' /vendor/etc/media_profiles_vendor.xml; then
-    mount --bind /vendor/etc/media_profiles.xml /vendor/etc/media_profiles_vendor.xml 2>/dev/null || true
-fi
-
 # Keep UFS RPMB well-known LUN (W-LUN 0x44 -> SCSI LUN 49476, typically sg2) awake
 # so qseecomd/Gatekeeper/Goodix TA never hit EBUSY (-16).
 for sg in /sys/class/scsi_generic/sg*; do
