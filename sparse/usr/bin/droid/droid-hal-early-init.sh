@@ -19,7 +19,7 @@ if [ ! -e /dev/binder ] && grep -qw binder /proc/filesystems; then
     chmod 0755 /dev/binderfs 2>/dev/null || true
 fi
 if [ -d /dev/binderfs ]; then
-    for b in binder hwbinder vndbinder puddlejumper hwpuddlejumper vndpuddlejumper; do
+    for b in binder hwbinder vndbinder puddlejumper hwpuddlejumper vndpuddlejumper anbox-binder anbox-hwbinder anbox-vndbinder; do
         if [ -e "/dev/binderfs/$b" ]; then
             chmod 0666 "/dev/binderfs/$b" 2>/dev/null || true
             [ -e "/dev/$b" ] || ln -sf "/dev/binderfs/$b" "/dev/$b" 2>/dev/null || true

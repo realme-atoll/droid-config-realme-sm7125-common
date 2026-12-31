@@ -50,13 +50,13 @@ for old in rndis.usb0 rndis.rndis; do
     [ -d "$G/functions/$old" ] && rmdir "$G/functions/$old" 2>/dev/null || true
 done
 
-for fn in ncm.usb0 ffs.mtp mass_storage.usb0; do
+for fn in ncm.0 ffs.mtp mass_storage.usb0; do
     mkdir -p "$G/functions/$fn" 2>/dev/null || true
 done
 
 # Advertise WINNCM so Windows 10/11 binds UsbNcm.sys natively alongside macOS/Linux CDC-NCM.
-if [ -w "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" ]; then
-    echo WINNCM > "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
+if [ -w "$G/functions/ncm.0/os_desc/interface.ncm/compatible_id" ]; then
+    echo WINNCM > "$G/functions/ncm.0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
 fi
 
 [ -e "$G/os_desc/b.1" ] || [ -L "$G/os_desc/b.1" ] || ln -s "$G/configs/b.1" "$G/os_desc/b.1" 2>/dev/null || true
