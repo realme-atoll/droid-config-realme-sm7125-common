@@ -12,6 +12,11 @@ shift
 case "$DEVICE" in
     "RMX2061"|"RMX2170"|"RMX3081")
         echo "Fixing mount-points for device $DEVICE"
+        # Only RMX2170 has a verified boot LUN mapping.
+        if [ "$DEVICE" = RMX2170 ]; then
+            sed -i -e 's@block/bootdevice/by-name/boot$@sde11@' \
+                -e 's@block/bootdevice/by-name/boot\([[:space:]]\)@sde11\1@g' "$@" || exit 1
+        fi
         # userdata (/dev/sda12) verified on RMX2170; shared across SM7125 (atoll).
         sed -i \
             -e 's block/bootdevice/by-name/userdata sda12 ' \

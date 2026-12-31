@@ -1,6 +1,12 @@
 #!/sbin/sh
 OUTFD="$2"
 ZIPFILE="$3"
+STOW="/data/.stowaways"
+FS_DST="$STOW/sailfishos"
+BLOCK="/dev/block/by-name"
+[ -d "$BLOCK" ] || BLOCK="/dev/block/bootdevice/by-name"
+WORK=""
+PENDING=0
 
 ui_print() {
     echo "ui_print $1" >> "/proc/self/fd/$OUTFD"
@@ -9,24 +15,22 @@ ui_print() {
 
 abort() {
     ui_print "ERROR: $1"
-    cleanup
     exit 1
 }
 
-WORK=""
 cleanup() {
-    if [ -n "$WORK" ] && [ -d "$WORK" ]; then
-        rm -rf "$WORK"
+    [ -n "$WORK" ] || return
+    if [ "$PENDING" -eq 1 ]; then
+        ui_print "Keep recovery open. Check backups in $WORK before rebooting."
+    else
+        rm -rf "$WORK" || ui_print "Check leftover staging files in $WORK"
     fi
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
-ui_print "========================================"
-ui_print " Sailfish OS __RELEASE__ (Hybris 18.1)"
-ui_print " Device: __DEVICE__ (Recovery Installer)"
-ui_print "========================================"
-
-for tool in unzip dd simg2img od tar mount df; do
+ui_print "Installing Sailfish OS __RELEASE__ for __DEVICE__"
+for tool in unzip dd blockdev od tr tar mount df awk mktemp wc; do
     command -v "$tool" >/dev/null 2>&1 || abort "Missing tool: $tool"
 done
 if command -v pigz >/dev/null 2>&1; then
@@ -37,144 +41,113 @@ else
     abort "Missing tool: gzip or pigz"
 fi
 
-ui_print "- Validating archive..."
-unzip -l "$ZIPFILE" "sailfishos-rootfs.tar.gz" 2>/dev/null | grep -q "sailfishos-rootfs.tar.gz" \
-    || abort "Missing sailfishos-rootfs.tar.gz in archive"
-[ -e "/dev/block/by-name/boot" ] || abort "Missing /dev/block/by-name/boot"
-[ -e "/dev/block/by-name/dtbo" ] || abort "Missing /dev/block/by-name/dtbo"
+# Unified TWRP and OrangeFox identify each panel by its Realme project ID.
+case "$(cat /proc/oppoVersion/prjName 2>/dev/null || cat /proc/oplusVersion/prjName 2>/dev/null)" in
+    19721) DEVICE=RMX2061 ;;
+    206B1|206b1) DEVICE=RMX2170 ;;
+    20711) DEVICE=RMX3081 ;;
+    "") DEVICE=$(getprop ro.product.device 2>/dev/null) ;;
+    *) abort "Unrecognized Realme project ID" ;;
+esac
+[ "$DEVICE" = "__DEVICE__" ] || abort "Expected __DEVICE__, found ${DEVICE:-unknown device}"
 
-ui_print "- Mounting /data..."
 mount /data >/dev/null 2>&1 || true
-grep -q ' /data ' /proc/mounts || abort "/data must be formatted/mounted before flashing Sailfish OS"
-
-MIN_KB=__MIN_KB__
-for cand in /tmp /data/local/tmp /cache /sdcard; do
-    mkdir -p "$cand" 2>/dev/null || continue
-    AVAIL_KB=$(df -Pk "$cand" 2>/dev/null | awk 'NR==2 {print $4}')
-    case "$AVAIL_KB" in
-        ''|*[!0-9]*) continue ;;
-    esac
-    if [ "$AVAIL_KB" -ge "$MIN_KB" ]; then
-        WORK="$cand/.sfos_flash_$$"
-        break
+grep -q ' /data ' /proc/mounts || abort "/data must be mounted before flashing Sailfish OS"
+[ ! -L "$STOW" ] && [ ! -L "$FS_DST" ] && [ ! -L "$FS_DST/home" ] || abort "Unexpected symlink in Sailfish OS paths"
+mkdir -p "$STOW" || abort "Cannot create $STOW"
+if grep -F -q -e " $FS_DST/" -e " $FS_DST " /proc/mounts; then
+    abort "Unmount Sailfish OS and its submounts before updating"
+fi
+# A prior interrupted install may have the only copy of /home here.
+for backup in "$STOW/.sailfishos-home-bak" "$STOW"/.sfos-flash.*; do
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+        abort "Check and save the previous install backup at $backup before retrying"
     fi
 done
-[ -n "$WORK" ] || abort "Need at least $((MIN_KB / 1024)) MB free in /tmp, /data/local/tmp, /cache, or /sdcard"
-mkdir -p "$WORK" || abort "Cannot create $WORK"
-ui_print "- Staging dir: $WORK"
+AVAIL_KB=$(df -Pk "$STOW" | awk 'NR==2 {print $4}')
+[ "${AVAIL_KB:-0}" -ge __MIN_KB__ ] || abort "Insufficient staging space on /data"
+WORK=$(mktemp -d "$STOW/.sfos-flash.XXXXXX") || abort "Cannot stage install on /data"
+NEXT="$WORK/rootfs"
+mkdir "$NEXT" || abort "Cannot create $NEXT"
 
-flash_img() {
-    ARC="$1"
-    DEST="$2"
-    LABEL="$3"
-    TMP="$WORK/$(basename "$ARC")"
-    rm -f "$TMP"
-    ui_print "- Extracting $LABEL..."
-    unzip -p "$ZIPFILE" "$ARC" > "$TMP" || abort "Failed extracting $ARC"
-    MAGIC=$(od -An -tx4 -N4 "$TMP" 2>/dev/null | tr -d ' \n')
-    if [ "$MAGIC" = "ed26ff3a" ]; then
-        ui_print "- Flashing sparse $LABEL -> $DEST..."
-        simg2img "$TMP" "$DEST" || abort "simg2img failed: $LABEL"
-    else
-        ui_print "- Flashing raw $LABEL -> $DEST..."
-        dd if="$TMP" of="$DEST" bs=4M conv=fsync || abort "dd failed: $LABEL"
+# Stage both images and save the original partitions before any writes.
+# droid-system uses bind mounts from /system_root. Leave super untouched.
+stage_image() {
+    part=$1
+    image="$WORK/$part.img"
+    dest="$BLOCK/$part"
+    [ -b "$dest" ] || abort "Missing partition $dest"
+    unzip -p "$ZIPFILE" "images/$part.img" > "$image" || abort "Failed extracting $part.img"
+    if [ "$(od -An -tx1 -N4 "$image" | tr -d ' \n')" = "3aff26ed" ]; then
+        simg2img "$image" "$image.raw" && mv "$image.raw" "$image" || abort "Cannot decode sparse $part.img"
     fi
-    rm -f "$TMP"
+    magic=$(od -An -tx1 -N8 "$image" | tr -d ' \n')
+    case "$part:$magic" in
+        boot:414e44524f494421|dtbo:d7b7ab1e*) ;;
+        *) abort "Invalid $part.img header" ;;
+    esac
+    size=$(wc -c < "$image")
+    limit=$(blockdev --getsize64 "$dest") || abort "Cannot read $part size"
+    [ "$size" -ge 4096 ] && [ "$size" -le "$limit" ] || abort "Invalid $part.img size"
+    dd if="$dest" of="$WORK/$part.orig" bs=4M || abort "Failed backing up $part"
+    [ "$(wc -c < "$WORK/$part.orig")" -eq "$limit" ] || abort "Incomplete $part backup"
 }
 
-flash_img "images/boot.img" "/dev/block/by-name/boot" "boot (hybris-boot)"
-flash_img "images/dtbo.img" "/dev/block/by-name/dtbo" "dtbo"
-sync
+stage_image boot
+stage_image dtbo
 
-reset_super_parts() {
-    [ -e /dev/block/by-name/super ] || return 0
-    command -v lptools >/dev/null 2>&1 || return 0
-    ui_print "- Clearing logical partitions in super..."
-    for mp in $(awk '$1 ~ "^/dev/block/(mapper/|dm-)" && $2 != "/data" && $2 != "/sdcard" {print $2}' /proc/mounts 2>/dev/null); do
-        umount "$mp" >/dev/null 2>&1 || umount -l "$mp" >/dev/null 2>&1 || true
-    done
-    if [ -d /dev/block/mapper ]; then
-        for d in /dev/block/mapper/*; do
-            n="$(basename "$d")"
-            case "$n" in
-                control|by-uuid|userdata|metadata|swap|super|'*') continue ;;
-            esac
-            lptools unmap "$n" >/dev/null 2>&1 || true
-            lptools remove "$n" >/dev/null 2>&1 || true
-        done
-    fi
-    for p in system system_ext product vendor odm vendor_dlkm odm_dlkm system_dlkm my_product my_engineering my_stock my_heytap my_company my_carrier my_region my_preload my_bigball my_manifest my_custom my_version; do
-        lptools unmap "$p" >/dev/null 2>&1 || true
-        lptools remove "$p" >/dev/null 2>&1 || true
-    done
-    DUMMY_SIZE=16777216
-    for part in system system_ext product vendor odm; do
-        FREE_BYTES=$(lptools free 2>/dev/null | awk '/^Free space:/ {print $3; exit}')
-        case "$FREE_BYTES" in
-            ''|*[!0-9]*) FREE_BYTES=0 ;;
-        esac
-        if [ "$FREE_BYTES" -lt "$DUMMY_SIZE" ]; then
-            ui_print "- Skipping dummy $part (free space in super: $FREE_BYTES bytes)"
-            continue
-        fi
-        ui_print "- Creating $part partition in super..."
-        if lptools create "$part" "$DUMMY_SIZE" >/dev/null 2>&1 && lptools map "$part" >/dev/null 2>&1; then
-            if command -v mke2fs >/dev/null 2>&1 && [ -e "/dev/block/mapper/$part" ]; then
-                mke2fs -F -q -t ext4 -b 4096 -L "$part" "/dev/block/mapper/$part" >/dev/null 2>&1 || true
-            fi
-        fi
-    done
-}
-reset_super_parts
-
-# Remove stale debug logs left on /cache by older debug hybris-boot images so
-# recovery log compression (pigz) does not hit ENOSPC.
-if grep -q ' /cache ' /proc/mounts; then
-    rm -f /cache/sfos-kmsg.log /cache/sfos-init.log /cache/dmesg-pre-systemd.log \
-          /cache/systemd-stdout.log /cache/systemd-stderr.log
-fi
-
-ui_print "- Installing Sailfish OS __RELEASE__..."
-FS_DST="/data/.stowaways/sailfishos"
-HOME_BAK="/data/.stowaways/.sailfishos-home-bak"
-PRESERVED_HOME=0
-mkdir -p /data/.stowaways || abort "Cannot create /data/.stowaways"
-if [ -d "$FS_DST/home" ] && [ -n "$(ls -A "$FS_DST/home" 2>/dev/null)" ]; then
-    ui_print "- Preserving existing user data ($FS_DST/home)..."
-    rm -rf "$HOME_BAK"
-    mv "$FS_DST/home" "$HOME_BAK" || abort "Failed backing up existing /home"
-    PRESERVED_HOME=1
-elif [ -d "$HOME_BAK" ]; then
-    PRESERVED_HOME=1
-fi
-rm -rf "$FS_DST"
-mkdir -p "$FS_DST" || abort "Cannot create $FS_DST"
+# Extract next to the current rootfs so a failed stream or full filesystem
+# leaves the installed system and /home available. Check every pipeline stage.
 ui_print "- Unpacking Sailfish OS rootfs ($DECOMP)..."
-UZ_RC="$WORK/unzip.rc"
-GZ_RC="$WORK/gz.rc"
-rm -f "$UZ_RC" "$GZ_RC"
-(unzip -p "$ZIPFILE" "sailfishos-rootfs.tar.gz"; echo $? > "$UZ_RC") \
-    | ("$DECOMP" -dc; echo $? > "$GZ_RC") \
-    | tar --numeric-owner -xpf - -C "$FS_DST" || abort "Failed unpacking Sailfish OS rootfs"
-[ "$(cat "$UZ_RC" 2>/dev/null)" = "0" ] || abort "Failed extracting sailfishos-rootfs.tar.gz"
-[ "$(cat "$GZ_RC" 2>/dev/null)" = "0" ] || abort "Failed decompressing sailfishos-rootfs.tar.gz"
-rm -f "$UZ_RC" "$GZ_RC"
-mkdir -p "$FS_DST/system" "$FS_DST/vendor" "$FS_DST/odm" "$FS_DST/product" "$FS_DST/system_ext" || abort "Failed creating Android mountpoint dirs"
-if [ "$PRESERVED_HOME" -eq 1 ] && [ -d "$HOME_BAK" ]; then
-    ui_print "- Restoring existing user data (/home)..."
-    rm -rf "$FS_DST/home"
-    mv "$HOME_BAK" "$FS_DST/home" || abort "Failed restoring /home from $HOME_BAK"
+(unzip -p "$ZIPFILE" "sailfishos-rootfs.tar.gz"; echo $? > "$WORK/unzip.rc") \
+    | ("$DECOMP" -dc; echo $? > "$WORK/gz.rc") \
+    | tar --numeric-owner -xpf - -C "$NEXT" || abort "Failed unpacking Sailfish OS rootfs"
+[ "$(cat "$WORK/unzip.rc")" = "0" ] || abort "Failed extracting sailfishos-rootfs.tar.gz"
+[ "$(cat "$WORK/gz.rc")" = "0" ] || abort "Failed decompressing sailfishos-rootfs.tar.gz"
+for part in system vendor odm product system_ext; do
+    [ -d "$NEXT/system_root/$part" ] || abort "Missing droid-system payload for $part"
+    mkdir -p "$NEXT/$part" || abort "Cannot create /$part mountpoint"
+done
+[ -s "$NEXT/etc/sailfish-release" ] && [ -s "$NEXT/usr/lib/systemd/systemd" ] || abort "Missing Sailfish OS files"
+if [ -d "$FS_DST/home" ]; then
+    rm -rf "$NEXT/home" || abort "Cannot prepare /home for the update"
 fi
-sync
+sync || abort "Failed syncing staged files"
 
-ui_print "========================================"
-ui_print " Sailfish OS __RELEASE__ install complete!"
-if [ "$PRESERVED_HOME" -eq 1 ]; then
-    ui_print " Updated. User data kept."
-else
-    ui_print " Clean flash: Format Data before flashing this zip."
+# Only used for errors before the final rename of /home. If rollback itself
+# fails, leave the entire work directory intact for recovery.
+rollback() {
+    ui_print "- Restoring previous installation..."
+    if [ -d "$WORK/previous" ]; then
+        if [ -d "$FS_DST" ]; then
+            mv "$FS_DST" "$NEXT" || abort "Cannot move failed installation aside"
+        fi
+        mv "$WORK/previous" "$FS_DST" || abort "Cannot restore previous rootfs"
+    fi
+    for part in $WRITTEN; do
+        dd if="$WORK/$part.orig" of="$BLOCK/$part" bs=4M conv=fsync || abort "Cannot restore $part"
+    done
+    sync || abort "Failed syncing restored installation"
+    PENDING=0
+    abort "Install failed. Previous installation restored."
+}
+
+PENDING=1
+WRITTEN=""
+for part in boot dtbo; do
+    ui_print "- Flashing $part..."
+    WRITTEN="$WRITTEN $part"
+    dd if="$WORK/$part.img" of="$BLOCK/$part" bs=4M conv=fsync || rollback
+done
+if [ -d "$FS_DST" ]; then
+    mv "$FS_DST" "$WORK/previous" || rollback
 fi
-ui_print " Do NOT format data after flashing."
-ui_print " Reboot to System."
-ui_print "========================================"
+mv "$NEXT" "$FS_DST" || rollback
+if [ -d "$WORK/previous/home" ]; then
+    mv "$WORK/previous/home" "$FS_DST/home" || rollback
+    ui_print "- Existing /home preserved."
+fi
+sync || abort "Sync failed after install"
+PENDING=0
+ui_print "Sailfish OS __RELEASE__ installed. Do NOT format data. Reboot to System."
 exit 0

@@ -48,12 +48,11 @@ Requires: qtscenegraph-adaptation
 
 # Audio
 Requires: pulseaudio-modules-droid
-Requires: pulseaudio-modules-droid-hidl
 Requires: audiosystem-passthrough-dummy-af
 
 # Camera / Media / Flashlight
 Requires: droidmedia
-Requires: gstreamer1.0-droid
+Requires: gstreamer1.0-libav
 Requires: droidmedia-flashlight
 
 # MCE / USB / RF / Suspend / Location / Splash

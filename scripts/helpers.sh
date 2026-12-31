@@ -72,11 +72,20 @@ resolve_latest_sailfish_release() {
     fi
 }
 
+check_system_images() {
+    local part
+    for part in system vendor odm product system_ext; do
+        if [[ ! -s "$1/$part.img" ]]; then
+            echo "Missing or empty Pass 1 image: $1/$part.img" >&2
+            return 1
+        fi
+    done
+}
+
 prepare_droid_system() {
     export PATH="$TREE_ROOT/out/host/linux-x86/bin:$PATH:/usr/sbin:/sbin"
     local ds_dir="$TREE_ROOT/hybris/droid-system"
     local dsd_dir="$ds_dir/droid-system-device"
-    local out_dir="$TREE_ROOT/out/target/product/${HABUILD_DEVICE}"
     local spec="$ds_dir/rpm/droid-system-${DEVICE}.spec"
 
     mkdir -p "$ds_dir/rpm" "$ds_dir/sparse/system_root"
@@ -96,12 +105,7 @@ prepare_droid_system() {
     local ds_img_dir="$TREE_ROOT/out/droid-system-imgs/${HABUILD_DEVICE}"
     for part in system vendor odm product system_ext; do
         local img="$ds_img_dir/${part}.img"
-        [[ -f "$img" ]] || img="$out_dir/${part}.img"
         local dst="$ds_dir/sparse/system_root/$part"
-        if [[ ! -f "$img" ]]; then
-            echo "WARNING: $img not found, skipping $part" >&2
-            continue
-        fi
         local raw_img="$img"
         local magic
         magic="$(od -An -tx4 -N4 "$img" 2>/dev/null | tr -d ' \n' || true)"
@@ -119,9 +123,9 @@ prepare_droid_system() {
         if [[ "$part" == "system" && -d "$mnt/system/bin" ]]; then
             src_root="$mnt/system"
         fi
-        local rc=0
         (
-            set -euo pipefail
+            # An "||" on the subshell would disable errexit throughout it.
+            trap 'sudo umount "$mnt" || exit 1' EXIT
             sudo rsync -a --exclude="lost+found" "$src_root/" "$dst/"
             if [[ -f "$dsd_dir/helpers/remove-unused-system.sh" ]]; then
                 sudo env TREE_SPARSE="$dst" bash "$dsd_dir/helpers/remove-unused-system.sh"
@@ -144,13 +148,8 @@ prepare_droid_system() {
             # Make staged tree readable by non-root rpmbuild inside sfossdk while keeping go mode bits intact.
             sudo chown -R "$(id -u):$(id -g)" "$dst"
             sudo chmod -R u+rwX "$dst"
-        ) || rc=$?
-        sudo umount "$mnt" || true
-        [[ "$raw_img" != "$img" ]] && rm -f "$raw_img"
-        if [[ "$rc" -ne 0 ]]; then
-            rm -rf "$tmp_ds" "$post_rules"
-            exit "$rc"
-        fi
+        )
+        [[ "$raw_img" == "$img" ]] || rm -f "$raw_img"
     done
     rm -rf "$tmp_ds"
     if [[ -s "$post_rules" ]]; then

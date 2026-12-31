@@ -75,31 +75,18 @@ stage_hal() {
     local pass1_stamp
     pass1_stamp="$(compute_pass1_stamp "$SCRIPT_DIR/patches/pass1"/*.patch)"
 
-    local need_ds_imgs=0
-    if [[ "$REBUILD_SYSTEM" -eq 1 ]]; then
-        need_ds_imgs=1
-    else
-        for part in system vendor odm product system_ext; do
-            [[ -s "$ds_img_dir/${part}.img" ]] || { need_ds_imgs=1; break; }
-        done
-    fi
-
+    # git am changes the HEADs of the Android projects. Match the cache
+    # against the corresponding checkout, never against an unrelated variant.
     local hybris_patched=0
-    if git -C "$TREE_ROOT/bionic" log -n 30 --format=%s 2>/dev/null | grep -qF "(hybris) Add support for get and list of properties."; then
+    if git -C "$TREE_ROOT/bionic" log -n 30 --format=%s | grep -F "(hybris) Add support for get and list of properties." >/dev/null; then
         hybris_patched=1
+        stamp_file="$ds_img_dir/.patched_stamp"
     fi
 
-    if [[ "$need_ds_imgs" -eq 0 ]]; then
-        local cached_stamp
-        cached_stamp="$(cat "$stamp_file" 2>/dev/null || true)"
-        if [[ "$cached_stamp" != "$pass1_stamp" ]]; then
-            if [[ "$hybris_patched" -eq 0 ]]; then
-                echo ">>> Pass 1 inputs changed (or stamp missing); rebuilding droid-system images..."
-                need_ds_imgs=1
-            else
-                echo "WARNING: Pass 1 stamp differs from current HEAD (hybris-patches already applied); reusing cached droid-system images." >&2
-            fi
-        fi
+    local need_ds_imgs=0
+    if [[ "$REBUILD_SYSTEM" -eq 1 || "$(cat "$stamp_file" 2>/dev/null || true)" != "$pass1_stamp" ]] ||
+       ! check_system_images "$ds_img_dir"; then
+        need_ds_imgs=1
     fi
 
     # Pass 1: Build stock LineageOS 18.1 images WITHOUT hybris-patches (hybris-patches
@@ -127,6 +114,7 @@ stage_hal() {
         m -j"$(nproc)" systemimage vendorimage odmimage productimage systemextimage
         set -u
         mkdir -p "$ds_img_dir"
+        rm -f "$stamp_file" "$ds_img_dir/.patched_stamp"
         for part in system vendor odm product system_ext; do
             cp -f "$out_dir/${part}.img" "$ds_img_dir/${part}.img"
         done
@@ -137,13 +125,10 @@ stage_hal() {
     fi
 
     # Pass 2: Apply mer-hybris hybris-patches + SM7125 patches and build hybris-hal/boot/dtbo.
-    if [[ -f "$TREE_ROOT/hybris-patches/apply-patches.sh" ]]; then
-        if [[ "$hybris_patched" -eq 1 ]]; then
-            echo ">>> mer-hybris hybris-patches already applied; skipping"
-        else
-            echo ">>> Applying mer-hybris hybris-patches"
-            bash "$TREE_ROOT/hybris-patches/apply-patches.sh" --mb
-        fi
+    if [[ "$hybris_patched" -eq 0 ]]; then
+        echo ">>> Applying mer-hybris hybris-patches"
+        bash "$TREE_ROOT/hybris-patches/apply-patches.sh" --mb
+        compute_pass1_stamp "$SCRIPT_DIR/patches/pass1"/*.patch > "$ds_img_dir/.patched_stamp"
     fi
     local fpd_dir="$TREE_ROOT/hybris/mw/sailfish-fpd-community"
     local fcrypt_dir="$TREE_ROOT/external/fake_crypt"
@@ -169,7 +154,8 @@ stage_hal() {
     set -u
 
     local hb_img="$out_dir/hybris-boot.img"
-    [[ -f "$hb_img" ]] && python3 "$SCRIPT_DIR/scripts/sfos_tools.py" verify-bootimg "$hb_img"
+    perl "$TREE_ROOT/hybris/mer-kernel-check/mer_verify_kernel_config" "$out_dir/obj/KERNEL_OBJ/.config"
+    python3 "$SCRIPT_DIR/scripts/sfos_tools.py" verify-bootimg "$hb_img"
 
     HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
     mkdir -p "$TREE_ROOT/out"
@@ -192,6 +178,12 @@ stage_hal() {
 }
 
 stage_sdk() {
+    check_system_images "$TREE_ROOT/out/droid-system-imgs/$HABUILD_DEVICE"
+    local marker="$TREE_ROOT/out/.hal_done_sailfish_${HABUILD_DEVICE}"
+    if [[ ! -f "$marker" ]] || ! grep -Fxq "variant=$BUILD_VARIANT" "$marker"; then
+        echo "ERROR: Run --hal-only for $HABUILD_DEVICE --variant $BUILD_VARIANT first." >&2
+        exit 1
+    fi
     resolve_latest_sailfish_release
     ensure_platform_sdk
     local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
@@ -286,12 +278,12 @@ stage_sdk() {
         rm -rf \"\$LOCAL_REPO/repodata\"
         bash rpm/dhd/helpers/build_packages.sh --droid-hal
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/droid-system --spec=rpm/droid-system-\${DEVICE}.spec --no-auto-version
-        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/droidmedia-localbuild --no-auto-version --do-not-install
-        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-biometry-fp.spec --do-not-install
-        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-fake-crypt.spec --do-not-install
-        sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp || true
-        yes a | bash rpm/dhd/helpers/build_packages.sh --mw || true
-        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version || true
+        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/droidmedia-localbuild --no-auto-version
+        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-biometry-fp.spec
+        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/droid-fake-crypt.spec
+        sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp
+        bash rpm/dhd/helpers/build_packages.sh --mw <<< all
+        bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version
         MTP_SHIM_SRC=\"\$ANDROID_ROOT/${script_base}/mtp-nofalloc/sm7125_mtp_nofalloc.c\"
         if [ -f \"\$MTP_SHIM_SRC\" ]; then
             mkdir -p \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64\"
@@ -363,16 +355,15 @@ stage_package() {
     echo ">>> Repacking $(basename "$rootfs_tar") -> sailfishos-rootfs.tar.gz (${bz_dec[0]} | ${gz_enc[0]})..."
     "${bz_dec[@]}" "$rootfs_tar" | "${gz_enc[@]}" > "$stage/sailfishos-rootfs.tar.gz"
 
-    # Rootfs is streamed directly in recovery, so staging only needs room for the
-    # largest partition image (boot.img / dtbo.img) plus headroom.
-    local max_img_bytes=0 f sz min_kb
-    for f in "$stage/images/"*; do
-        [[ -f "$f" ]] || continue
-        sz="$(stat -c%s "$f" 2>/dev/null || stat -f%z "$f")"
-        (( sz > max_img_bytes )) && max_img_bytes="$sz"
-    done
-    min_kb=$(( max_img_bytes / 1024 + 65536 ))
-    (( min_kb < 196608 )) && min_kb=196608
+    # Budget for a second rootfs and both image backups. The installer
+    # also checks all extraction results before writing any partition.
+    local tar_bytes image_bytes min_kb
+    local -a gz_dec=(gzip -dc)
+    command -v pigz >/dev/null 2>&1 && gz_dec=(pigz -dc)
+    tar_bytes="$("${gz_dec[@]}" "$stage/sailfishos-rootfs.tar.gz" | wc -c)"
+    image_bytes="$(wc -c < "$stage/images/boot.img")"
+    image_bytes=$((image_bytes + $(wc -c < "$stage/images/dtbo.img")))
+    min_kb=$(( (tar_bytes + 2 * image_bytes) / 1024 + 262144 ))
 
     printf '# Sailfish OS Recovery Installer\n' > "$stage/META-INF/com/google/android/updater-script"
     sed -e "s|__RELEASE__|${pkg_release}|g" -e "s|__DEVICE__|${HABUILD_DEVICE}|g" -e "s|__MIN_KB__|${min_kb}|g" \

@@ -29,3 +29,9 @@ service vendor.vibrator-1-0 /vendor/bin/hw/android.hardware.vibrator@1.0-service
     disabled
     oneshot
     override
+
+# SM7125 is Codec2-only (vendor.prop sets vendor.media.omx=0; IOmx is absent from VINTF).
+service vendor.media.omx /vendor/bin/hw/android.hardware.media.omx@1.0-service_DISABLED
+    disabled
+    oneshot
+    override

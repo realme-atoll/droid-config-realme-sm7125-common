@@ -1,14 +1,27 @@
-Sailfish OS __RELEASE__ - __DEVICE__
+Sailfish OS __RELEASE__ for __DEVICE__
 
-Clean Flash:
-  1. Boot into OrangeFox or TWRP recovery.
-  2. Format Data (type 'yes').
-  3. Flash SailfishOS-__RELEASE__-Hybris18.1-__DEVICE__-*-recovery.zip.
-  4. Reboot to System.
+Before flashing
+  Back up your data and boot/dtbo images off the phone. Use matching
+  Android 11 firmware for __DEVICE__ and TWRP or OrangeFox. The ZIP
+  includes the Android system files for the HAL. The installer needs space
+  on /data for the unpacked system plus image backups during installation.
+  It writes boot and dtbo and leaves the logical partitions in super intact.
 
-Do NOT format data after flashing.
-
-Update (keeps user data):
+First installation
   1. Boot into recovery.
-  2. Flash the new zip.
-  3. Reboot to System.
+  2. If needed to obtain an unencrypted /data, use Format Data. This
+     erases all data on that partition, including internal storage.
+  3. Mount /data and flash SailfishOS-__RELEASE__-Hybris18.1-__DEVICE__-*-recovery.zip.
+  4. Once installation succeeds, reboot to System.
+
+Update
+  1. Boot into recovery and mount /data. Do not format it.
+  2. Flash the new ZIP. Only the previous Sailfish /home is preserved
+     inside the replaced root filesystem. Back up other changes first.
+  3. Once installation succeeds, reboot to System.
+
+Do NOT format /data after flashing. It contains the installed system.
+If recovery reports a previous backup or an interrupted install, stay
+in recovery and save /data/.stowaways off the phone, including hidden
+directories, before attempting repairs. A .sfos-flash.* directory may
+contain boot.orig, dtbo.orig and the previous root filesystem with /home.
