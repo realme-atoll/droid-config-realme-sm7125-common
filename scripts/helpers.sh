@@ -82,16 +82,95 @@ check_system_images() {
     done
 }
 
+# A partial clean can leave a valid HAL marker but remove the libraries
+# that the SDK repacks. Match the upstream media helper's ABI selection.
+check_sdk_inputs() {
+    local out="$TREE_ROOT/out"
+    local system="$out/target/product/$HABUILD_DEVICE/system"
+    local marker="$out/.hal_done_sailfish_$HABUILD_DEVICE"
+    local lib=lib file
+    [[ -f "$marker" ]] && grep -Fxq "variant=$BUILD_VARIANT" "$marker" || return 1
+    check_system_images "$out/droid-system-imgs/$HABUILD_DEVICE" || return 1
+    if [[ -f "$system/lib64/libdroidmedia.so" ]]; then
+        lib=lib64
+    fi
+    for file in "$lib/libdroidmedia.so" "$lib/libminisf.so" bin/minimediaservice bin/minisfservice; do
+        if [[ ! -s "$system/$file" ]]; then
+            echo "Missing or empty HAL output: $system/$file" >&2
+            return 1
+        fi
+    done
+}
+
+# Keep the HADK package paths relative to ANDROID_ROOT. The checkout holds
+# multiple models, but the generated config tree belongs to one target.
+stage_hadk_sources() {
+    local config=hybris/droid-configs
+    local system=hybris/droid-system
+    local version="hybris/droid-hal-version-$DEVICE"
+    local src="$SCRIPT_DIR/$config"
+    local dst="$TREE_ROOT/$config"
+    local ov
+
+    mkdir -p "$TREE_ROOT/rpm" "$dst/rpm" "$TREE_ROOT/$version/rpm" "$TREE_ROOT/$system/rpm"
+    cp -f "$SCRIPT_DIR/rpm/droid-hal-sm7125.inc" \
+          "$SCRIPT_DIR/rpm/droid-hal-$HABUILD_DEVICE.spec" "$TREE_ROOT/rpm/"
+    cp -f "$src/rpm/droid-config-sm7125.inc" \
+          "$src/rpm/droid-config-$DEVICE.spec" "$dst/rpm/"
+    cp -f "$SCRIPT_DIR/$version/rpm/droid-hal-version-$DEVICE.spec" "$TREE_ROOT/$version/rpm/"
+    cp -f "$SCRIPT_DIR/$system/rpm/droid-system-sm7125.inc" \
+          "$SCRIPT_DIR/$system/rpm/droid-system-$DEVICE.spec" "$TREE_ROOT/$system/rpm/"
+
+    # Replace generated inputs without touching the upstream helper checkout.
+    rm -rf "$dst/patterns" "$dst/sparse"
+    mkdir -p "$dst/patterns"
+    cp -f "$src/patterns/patterns-sailfish-device-adaptation-$DEVICE.inc" \
+          "$src/patterns/patterns-sailfish-device-adaptation-sm7125.inc" \
+          "$src/patterns/patterns-sailfish-device-configuration-sm7125.inc" "$dst/patterns/"
+    cp -a "$src/sparse" "$dst/sparse"
+    for ov in ${DEVICE_OVERLAYS:-} "$HABUILD_DEVICE"; do
+        cp -a "$src/device-overlays/$ov/sparse/." "$dst/sparse/"
+    done
+}
+
+# Called from the Android root. The SDK work directories are shared by
+# all models, while each completed HAL has its own product outputs.
+prepare_sdk_middleware() {
+    local mw="$TREE_ROOT/hybris/mw"
+    local fpd="$mw/sailfish-fpd-community"
+    local archive="droid-biometry-fp-0.0.0"
+    local saved="$TREE_ROOT/out/.${archive}-$HABUILD_DEVICE.tgz"
+    local media="$mw/droidmedia-localbuild"
+    local dm_ver="0.20260508.1"
+    local helpers="$TREE_ROOT/rpm/dhd/helpers"
+
+    mkdir -p "$media/rpm"
+    sync_helper_repo "$fpd" "https://github.com/sailfishos-open/sailfish-fpd-community.git"
+    # copy-hal moves its inputs, so use the per-device copy saved by stage_hal.
+    if [[ ! -s "$saved" ]]; then
+        bash "$fpd/rpm/copy-hal.sh"
+        cp -f "$fpd/$archive.tgz" "$saved"
+    else
+        cp -f "$saved" "$fpd/$archive.tgz"
+    fi
+
+    # The upstream packer copies its inputs. Repack for this model on
+    # every SDK run, including --sdk-only after another model's HAL build.
+    bash -e "$helpers/pack_source_droidmedia-localbuild.sh" "$dm_ver"
+    sed -e "s/^Version:.*$/Version: $dm_ver/" \
+        -e "s/@PORT_ARCH@/$PORT_ARCH/g" \
+        -e "s/@DEVICE@/$HABUILD_DEVICE/g" \
+        "$helpers/droidmedia-localbuild.spec" > "$media/rpm/droidmedia.spec"
+    mv -f "$mw/droidmedia-$dm_ver.tgz" "$media/"
+}
+
 prepare_droid_system() {
     export PATH="$TREE_ROOT/out/host/linux-x86/bin:$PATH:/usr/sbin:/sbin"
     local ds_dir="$TREE_ROOT/hybris/droid-system"
     local dsd_dir="$ds_dir/droid-system-device"
     local spec="$ds_dir/rpm/droid-system-${DEVICE}.spec"
 
-    mkdir -p "$ds_dir/rpm" "$ds_dir/sparse/system_root"
     sync_helper_repo "$dsd_dir" "https://github.com/mer-hybris/droid-system-device.git"
-    cp -f "$SCRIPT_DIR/rpm/droid-system-sm7125.inc" "$ds_dir/rpm/droid-system-sm7125.inc"
-    cp -f "$SCRIPT_DIR/rpm/droid-system-${DEVICE}.spec" "$spec"
 
     # Stage clean /system_root/{system,vendor,odm,product,system_ext} from the built ext4 images
     # (not $out_dir/$part, which carries host build UIDs instead of Android fs_config UIDs/GIDs/caps).
@@ -192,9 +271,10 @@ prepare_droid_system() {
 
     # Populate /etc/selinux/minimum/ from the device's precompiled Android 11 SELinux policy.
     local sr="$ds_dir/sparse/system_root"
+    local se_out="$ds_dir/sparse/etc/selinux/minimum"
+    # Never reuse another model's generated policy when this image lacks one.
+    rm -rf "$se_out"
     if [[ -f "$sr/odm/etc/selinux/precompiled_sepolicy" ]]; then
-        local se_out="$ds_dir/sparse/etc/selinux/minimum"
-        rm -rf "$se_out"
         mkdir -p "$se_out/policy" "$se_out/contexts/files"
         cp -f "$sr/odm/etc/selinux/precompiled_sepolicy" "$se_out/policy/policy.30"
         cat > "$se_out/contexts/dbus_contexts" <<'EOF'

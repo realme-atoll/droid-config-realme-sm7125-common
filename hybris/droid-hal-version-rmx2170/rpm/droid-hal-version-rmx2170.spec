@@ -1,4 +1,7 @@
-# Shared Sailfish OS HADK droid-hal-version spec settings for Realme SM7125
+# Official Sailfish OS HADK droid-hal-version spec for Realme 7 Pro (RMX2170, SM7125)
+%define device rmx2170
+%define device_pretty 7 Pro
+
 %define vendor realme
 %define vendor_pretty Realme
 

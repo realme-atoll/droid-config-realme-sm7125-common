@@ -7,6 +7,9 @@ BLOCK="/dev/block/by-name"
 [ -d "$BLOCK" ] || BLOCK="/dev/block/bootdevice/by-name"
 WORK=""
 PENDING=0
+SUPER_STARTED=0
+LOGICAL="system system_ext product vendor odm"
+LP_SIZE=16777216
 
 ui_print() {
     echo "ui_print $1" >> "/proc/self/fd/$OUTFD"
@@ -30,7 +33,8 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 ui_print "Installing Sailfish OS __RELEASE__ for __DEVICE__"
-for tool in unzip dd blockdev od tr tar mount df awk mktemp wc; do
+ui_print "- This replaces Android system, system_ext, product, vendor and odm in super."
+for tool in unzip dd blockdev od tr tar mount umount df awk mktemp wc getprop lptools mke2fs cmp readlink; do
     command -v "$tool" >/dev/null 2>&1 || abort "Missing tool: $tool"
 done
 if command -v pigz >/dev/null 2>&1; then
@@ -50,6 +54,10 @@ case "$(cat /proc/oppoVersion/prjName 2>/dev/null || cat /proc/oplusVersion/prjN
     *) abort "Unrecognized Realme project ID" ;;
 esac
 [ "$DEVICE" = "__DEVICE__" ] || abort "Expected __DEVICE__, found ${DEVICE:-unknown device}"
+
+[ -b /dev/block/by-name/super ] || abort "Missing super partition"
+slot=$(getprop ro.boot.slot_suffix) || abort "Cannot check device slot"
+[ -z "$slot" ] || abort "Expected an A-only device"
 
 mount /data >/dev/null 2>&1 || true
 grep -q ' /data ' /proc/mounts || abort "/data must be mounted before flashing Sailfish OS"
@@ -71,7 +79,6 @@ NEXT="$WORK/rootfs"
 mkdir "$NEXT" || abort "Cannot create $NEXT"
 
 # Stage both images and save the original partitions before any writes.
-# droid-system uses bind mounts from /system_root. Leave super untouched.
 stage_image() {
     part=$1
     image="$WORK/$part.img"
@@ -104,7 +111,7 @@ ui_print "- Unpacking Sailfish OS rootfs ($DECOMP)..."
     | tar --numeric-owner -xpf - -C "$NEXT" || abort "Failed unpacking Sailfish OS rootfs"
 [ "$(cat "$WORK/unzip.rc")" = "0" ] || abort "Failed extracting sailfishos-rootfs.tar.gz"
 [ "$(cat "$WORK/gz.rc")" = "0" ] || abort "Failed decompressing sailfishos-rootfs.tar.gz"
-for part in system vendor odm product system_ext; do
+for part in $LOGICAL; do
     [ -d "$NEXT/system_root/$part" ] || abort "Missing droid-system payload for $part"
     mkdir -p "$NEXT/$part" || abort "Cannot create /$part mountpoint"
 done
@@ -113,6 +120,57 @@ if [ -d "$FS_DST/home" ]; then
     rm -rf "$NEXT/home" || abort "Cannot prepare /home for the update"
 fi
 sync || abort "Failed syncing staged files"
+
+# Sailfish uses the copies in /system_root. Recovery still mounts these
+# A-only logical partitions and reads Android properties from their roots.
+# Stage empty filesystems before shrinking anything in super.
+ui_print "- Preparing empty 16 MiB Android filesystems..."
+for part in $LOGICAL; do
+    image="$WORK/$part.ext4"
+    mke2fs -q -F -t ext4 -b 4096 -L "$part" "$image" 4096 || abort "Cannot prepare empty $part"
+    [ "$(wc -c < "$image")" -eq "$LP_SIZE" ] || abort "Wrong image size for $part"
+    [ "$(od -An -tx1 -j1080 -N2 "$image" | tr -d ' \n')" = 53ef ] || abort "Bad ext4 image for $part"
+done
+for mp in /system_ext /product /odm /vendor /system /system_root; do
+    if awk -v mp="$mp" '$2 == mp && $1 ~ /^\/dev\/block\/(dm-|mapper\/)/ {found=1} END {exit !found}' /proc/mounts; then
+        umount "$mp" || abort "Unmount $mp before flashing"
+    fi
+done
+for part in $LOGICAL; do
+    lptools unmap "$part" || abort "Cannot unmap $part. Check recovery mounts."
+done
+
+# Resize existing entries first, releasing space even if another entry is
+# missing. lptools create refuses an existing name and may map the new device.
+reset_android_roots() {
+    missing=""
+    for part in $LOGICAL; do
+        lptools resize "$part" "$LP_SIZE" || missing="$missing $part"
+    done
+    for part in $missing; do
+        lptools create "$part" "$LP_SIZE" || return 1
+    done
+    # Collect verified device paths in the same order as LOGICAL.
+    set --
+    for part in $LOGICAL; do
+        node="/dev/block/mapper/$part"
+        [ -b "$node" ] || lptools map "$part" || return 1
+        # Recovery may have stale mapper links after unmap. Check the
+        # kernel's mapping name and size before writing any filesystems.
+        target=$(readlink -f "$node") || return 1
+        [ -b "$target" ] || return 1
+        [ "$(cat "/sys/class/block/${target##*/}/dm/name")" = "$part" ] || return 1
+        [ "$(blockdev --getsize64 "$target")" = "$LP_SIZE" ] || return 1
+        [ "$(blockdev --getro "$target")" = 0 ] || return 1
+        set -- "$@" "$target"
+    done
+    for part in $LOGICAL; do
+        node=$1
+        shift
+        dd if="$WORK/$part.ext4" of="$node" bs=1M conv=fsync || return 1
+        cmp "$WORK/$part.ext4" "$node" || return 1
+    done
+}
 
 # Only used for errors before the final rename of /home. If rollback itself
 # fails, leave the entire work directory intact for recovery.
@@ -129,6 +187,9 @@ rollback() {
     done
     sync || abort "Failed syncing restored installation"
     PENDING=0
+    if [ "$SUPER_STARTED" = 1 ]; then
+        abort "Boot, dtbo and Sailfish paths restored. Android partitions may be erased. Stay in recovery."
+    fi
     abort "Install failed. Previous installation restored."
 }
 
@@ -143,6 +204,9 @@ if [ -d "$FS_DST" ]; then
     mv "$FS_DST" "$WORK/previous" || rollback
 fi
 mv "$NEXT" "$FS_DST" || rollback
+ui_print "- Replacing Android system, system_ext, product, vendor and odm in super..."
+SUPER_STARTED=1
+reset_android_roots || { ui_print "Cannot reset logical partition $part"; rollback; }
 if [ -d "$WORK/previous/home" ]; then
     mv "$WORK/previous/home" "$FS_DST/home" || rollback
     ui_print "- Existing /home preserved."

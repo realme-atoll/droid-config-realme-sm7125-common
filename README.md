@@ -5,14 +5,32 @@
 - **Realme 7 Pro** (`RMX2170`) — `hadk.env-RMX2170` (DTS `206B1`, single hole-punch, optical UDFPS)
 - **Realme 8 Pro** (`RMX3081`) — `hadk.env-RMX3081` (DTS `20711`, single hole-punch, optical UDFPS)
 
-## Official HADK + `droid-system` Layout
-Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-device` (`hybris-18.1` / LineageOS 18.1 / Android 11 base), with shared `.inc` files so adding a new SM7125 device only needs tiny per-device specs, a `hadk.env-<CODENAME>`, and a panel cutout overlay:
+## Community adaptation and HADK layout
+This community port uses the [Sailfish OS HADK](https://docs.sailfishos.org/Develop/HADK/)
+and the mer-hybris packaging helpers on a Hybris 18.1 / Android 11 base.
+The two-pass HAL build, bundled Android filesystems, MCE profiles, QML
+patches and recovery installer are specific to this port. Verify each model
+against the [hardware adaptation checklist](https://hadk.sailfishos.org/ha-checklist/)
+before publishing.
 
-- `hadk.env-<CODENAME>` — per-device HADK environment (`VENDOR`, `DEVICE`, `PORT_ARCH`, `HABUILD_TARGET`, `HYBRIS_TARGETS`, `DEVICE_OVERLAYS`, `RELEASE`, `EXTRA_NAME`)
-- `fixup-mountpoints` — `hybris-boot` mountpoint fixups (`userdata` → `sda12` for `RMX2061`/`RMX2170`/`RMX3081`)
-- `rpm/` — shared `droid-{hal,system,config,hal-version}-sm7125.inc` included by minimal per-device `.spec` files (`%define have_udfps 1` enables the UDFPS trigger only on `rmx2170`/`rmx3081`)
-- `patterns/` — shared `patterns-sailfish-device-{adaptation,configuration}-sm7125.inc` plus per-device `patterns-sailfish-device-adaptation-<device>.inc` wrappers (literal `kernel-modules` / `bluez5` `Requires:` for `dhd/helpers/build_packages.sh`)
-- `sparse/` — common Sailfish rootfs overlay:
+The source mirrors the [HADK packaging paths](https://hadk.sailfishos.org/droid-hal/).
+All three models share one Git checkout under
+`$ANDROID_ROOT/droid-config-realme-sm7125-common`. The guide illustrates
+separate repositories with submodules. Here `build.sh` stages the selected
+device under `$ANDROID_ROOT` and fetches the upstream helpers at build time.
+Edit files in this checkout because the builder refreshes generated copies.
+
+| Source in this checkout | Purpose | Upstream helper in the Android build tree |
+|---|---|---|
+| `rpm/` | HAL spec with the Android codename, e.g. `droid-hal-RMX2170.spec` | `rpm/dhd/` |
+| `hybris/droid-configs/rpm/` | Configuration spec with the lowercase RPM name, e.g. `droid-config-rmx2170.spec` | `hybris/droid-configs/droid-configs-device/` |
+| `hybris/droid-hal-version-<device>/rpm/` | Per-model version spec, e.g. `droid-hal-version-rmx2170.spec` | `hybris/droid-hal-version-<device>/droid-hal-version/` |
+| `hybris/droid-system/rpm/` | Android userspace package for this port | `hybris/droid-system/droid-system-device/` |
+
+- `hadk.env-<CODENAME>` sets the uppercase `HABUILD_DEVICE`, lowercase `DEVICE`, Android lunch target and feature overlays.
+- `hybris/fixup-mountpoints` supplies mountpoint fixups for hybris-boot and droid-hal-device.
+- `hybris/droid-configs/patterns/` contains shared dependencies and one adaptation wrapper per model. The builder selects the current wrapper for the HADK package checks.
+- `hybris/droid-configs/sparse/` supplies the common Sailfish rootfs files.
   - `/system_root/*` bind-mounts, physical UFS firmware mounts, `SELINUX=permissive`, `gbinder.conf`, `usb-moded` configfs + MTP mode, `sm7125-wlan-init.service`, `droid-hal-early-init.sh`, `droid-hal-startup.sh`, `stune-fix.sh`, `/lib/udev/rules.d/99-sm7125-leds.rules`, `overrides.rc`, `init_device.rc`, `disabled_services*.rc`
   - `usr/lib/sm7125/qmlpatch.py` — shared atomic, idempotent QML patch helper
   - `usr/bin/droid/sm7125-patch-statusarea.py` — `StatusArea.qml` & `BatteryStatusIndicator.qml` left-cutout layout
@@ -21,9 +39,11 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
   - `usr/bin/droid/sm7125-patch-camera.py` — `CaptureView.qml` `vfsrc` 30 fps lock for live photo/video mode switching
   - `usr/bin/droid/sm7125-patch-storage.py` — `MemInfoItem.qml` UFS LUN (`sda..sdg`) total size + `PartitionModel.Mass`
   - `usr/bin/droid/sm7125-patch-datacounters.py` — `datacounters/mainpage.qml` `rmnet_data*` fallback for IPv6-only/CLAT mobile networks
-- `device-overlays/` — feature and per-device overlays layered on top of `sparse/` by `build.sh`:
+- `hybris/droid-configs/device-overlays/` supplies feature sources and model overrides. The builder applies feature files first, followed by the selected model’s files.
   - `RMX2061/`, `RMX2170/`, `RMX3081/` — per-panel `lipstick-cutout.txt` (`[[0, 0, 253, 108]]` dual pill on `RMX2061`; `[[0, 0, 154, 110]]` hole-punch on `RMX2170`/`RMX3081`)
-  - `udfps/` — optical UDFPS feature overlay (`DEVICE_OVERLAYS="udfps"`): `Sm7125.Udfps` QML plugin (`qml-plugin/`), `UdfpsOverlay.qml`, `udfps_icon_pressed.png`, and `sm7125-patch-udfps.py` (`compositor.qml` loader, conditional `LockItem.qml` carrier spacer, `PinInput.qml` DBus keypad guard)
+  - `amoled/` — shared MCE ambient light settings for RMX2170 and RMX3081
+  - `mtp/sm7125_mtp_nofalloc.c` — shared Buteo MTP helper for VFAT preallocation and USB FunctionFS reads. The SDK builds the library for all three devices and limits the preload to Buteo MTP.
+  - `udfps/` — optical UDFPS feature overlay for RMX2170 and RMX3081 with `Sm7125.Udfps` QML plugin (`qml-plugin/`), `UdfpsOverlay.qml`, `udfps_icon_pressed.png`, and `sm7125-patch-udfps.py` (`compositor.qml` loader, conditional `LockItem.qml` carrier spacer, `PinInput.qml` DBus keypad guard)
 - `patches/` — Hybris 18.1 patch sets applied by `apply-patches.sh` (`[tree_root] [--group pass1|pass2] [--only <patch>] [--revert]`):
   - `pass1/` (applied for Pass 1, reverted before `hybris-patches`, re-applied in Pass 2):
     - `0001-build-make-fs-config-generator-py3.patch` — Python 3 compatibility for `fs_config_generator.py`
@@ -54,13 +74,40 @@ Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl
    ./droid-config-realme-sm7125-common/build.sh -d <CODENAME> --variant user
    ```
    - Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with `patches/pass1/0001`–`0005`) and stamps `out/droid-system-imgs/<CODENAME>/.pass1_stamp`, rebuilding automatically whenever Pass 1 inputs or `BUILD_VARIANT` change (or with `--rebuild-system`).
-   - Pass 2 clones/updates `sailfish-fpd-community`, `fake_crypt`, and `rpm/dhd`, applies `hybris-patches` and `patches/{pass1,pass2}`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
-   - SDK stage updates `droid-system-device`, `droid-hal-configs`, and `droid-hal-version`, recreates the SDK target automatically if its `VERSION_ID` differs from `RELEASE` (or with `--refresh-sdk`), builds RPMs/rootfs, and packages `out/target/product/<CODENAME>/SailfishOS-5.2.0.23-Hybris18.1-<CODENAME>-*-recovery.zip` (creates 16 MiB dummy ext4 logical partitions in `super` only for missing `system`/`system_ext`/`product`/`vendor`/`odm` entries).
+   - Pass 2 applies `hybris-patches` and the local patches, builds the Hybris HAL, boot and DTBO images, droidmedia, fingerprint and fake_crypt binaries, then checks the kernel config and boot image.
+   - The SDK stage builds the middleware and device RPMs with the mer-hybris helpers. It also builds the shared MTP library and the UDFPS plugin on the optical models, then creates the rootfs. Set `SFOS_RELEASE=5.2.0.23` to pin the tested release. Online builds otherwise check for a newer SDK release.
+   - The packaging stage writes `out/target/product/<CODENAME>/SailfishOS-<RELEASE>-Hybris18.1-<CODENAME>-*-recovery.zip`.
+   - When resuming with `--sdk-only`, use the same device and variant as the HAL build. Keep the device's Android product output and fingerprint archive under `out/`. The SDK regenerates the media package for the selected model. Run `--package-only` afterward to create the recovery ZIP.
    - Set `SFOS_OFFLINE=1` to skip helper repo fetches during offline rebuilds.
 
-## Flashing (Official HADK `/data/.stowaways/sailfishos` Flow)
-- **Clean flash:** **Format Data FIRST** (unencrypted, mounted) → Flash `SailfishOS-*-recovery.zip` (do **not** format data after) → Reboot.
-- **Dirty flash / update:** Flash the new recovery zip directly and reboot (existing `/data/.stowaways/sailfishos/home` user data is preserved).
+## Flashing to `/data/.stowaways/sailfishos`
+
+Back up the phone first. Use the matching A-only TWRP or OrangeFox with `lptools` and `mke2fs`.
+**Every flash replaces boot and dtbo and erases the old Android filesystems** on
+`system`, `system_ext`, `product`, `vendor` and `odm` inside `super`. The installer
+resizes or creates only those entries as empty 16 MiB ext4 filesystems. This
+keeps recovery mount points available without the previous Android build
+properties. The HAL uses the packaged files in `/system_root`. Restoring boot
+and dtbo alone cannot recover the old Android installation.
+
+- For a new install, mount unencrypted `/data`. Format it only if required, as this erases internal storage.
+- For an update, mount `/data` without formatting it. Only `home` is carried over from the old Sailfish rootfs.
+- Flash the recovery ZIP and reboot to System. **Do not format data after flashing.**
+
+## Adaptive brightness
+
+The MCE profiles retain all 21 slider positions and the stock Sailfish 5.2
+curve from 350 lux upward. The median filter smooths brief light spikes.
+
+| Device | Android configuration | Sailfish behavior |
+|---|---|---|
+| RMX2061 | IPS LCD, STK3A5X | Separate setting below 5 lux, steady from 5 through 45 lux. A 250 ms sample interval approximates the common Android overlay's one-second debounce. |
+| RMX2170 and RMX3081 | AMOLED, `qti.sensor.wise_light` | One band below 64 lux and a 600 ms sample interval reduce feedback from the panel. Selected by `DEVICE_OVERLAYS="amoled udfps"`. |
+
+The LCD profile uses the first control point from the common Android
+`config_autoBrightnessLevels` array. The AMOLED band was measured on RMX2170.
+Verify each panel in steady lighting by alternating dark and white screens,
+then increasing and decreasing ambient light for several seconds each.
 
 ## Notes
 - `hybris/18.1` branches on device/common/vendor/kernel repos stay minimal and isolated from `android/16` and `halium/11.0`.

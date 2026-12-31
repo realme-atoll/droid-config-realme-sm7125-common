@@ -57,11 +57,12 @@ if [[ "$REVERT" -eq 0 && -z "$ONLY" && "$GROUP" != "pass1" ]]; then
     # Install SM7125 mountpoint fixup override.
     # hybris/hybris-boot/Android.mk checks hybris/fixup-mountpoints first, while
     # droid-hal-device.inc invokes hybris/hybris-boot/fixup-mountpoints directly.
-    if [[ -f "$SCRIPT_DIR/../fixup-mountpoints" && -d "$TREE_ROOT/hybris" ]]; then
+    if [[ -d "$TREE_ROOT/hybris" ]]; then
+        fixup="$SCRIPT_DIR/../hybris/fixup-mountpoints"
         echo "[droid-config-sm7125] Installing hybris/fixup-mountpoints"
-        install -m 0755 "$SCRIPT_DIR/../fixup-mountpoints" "$TREE_ROOT/hybris/fixup-mountpoints"
+        install -m 0755 "$fixup" "$TREE_ROOT/hybris/fixup-mountpoints"
         if [[ -d "$TREE_ROOT/hybris/hybris-boot" ]]; then
-            install -m 0755 "$SCRIPT_DIR/../fixup-mountpoints" "$TREE_ROOT/hybris/hybris-boot/fixup-mountpoints"
+            install -m 0755 "$fixup" "$TREE_ROOT/hybris/hybris-boot/fixup-mountpoints"
         fi
     fi
 fi
@@ -80,6 +81,10 @@ if [[ -n "$ONLY" ]]; then
     for p in "${patches[@]}"; do
         [[ "$(basename "$p")" == *"$ONLY"* ]] && filtered+=("$p")
     done
+    if [[ ${#filtered[@]} -eq 0 ]]; then
+        echo ">>> [PATCH] ERROR: No patch matches --only $ONLY" >&2
+        exit 1
+    fi
     patches=("${filtered[@]}")
 fi
 

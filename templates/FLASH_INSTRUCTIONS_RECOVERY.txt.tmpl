@@ -5,7 +5,11 @@ Before flashing
   Android 11 firmware for __DEVICE__ and TWRP or OrangeFox. The ZIP
   includes the Android system files for the HAL. The installer needs space
   on /data for the unpacked system plus image backups during installation.
-  It writes boot and dtbo and leaves the logical partitions in super intact.
+  Use a recovery with lptools and mke2fs. Every install or update writes
+  boot and dtbo and replaces system, system_ext, product, vendor and odm
+  in super with empty 16 MiB ext4 filesystems. This removes the previous
+  Android OS and its build properties. Boot and dtbo backups alone cannot
+  restore Android. Other logical partitions are left alone.
 
 First installation
   1. Boot into recovery.
