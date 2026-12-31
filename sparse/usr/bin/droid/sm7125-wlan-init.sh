@@ -4,9 +4,19 @@
 
 [ -d /sys/class/net/wlan0 ] && exit 0
 
+modem_online() {
+    for s in /sys/bus/msm_subsys/devices/subsys*; do
+        if [ "$(cat "$s/name" 2>/dev/null)" = "modem" ]; then
+            [ "$(cat "$s/state" 2>/dev/null)" = "ONLINE" ] && return 0
+            return 1
+        fi
+    done
+    [ "$(cat /sys/bus/msm_subsys/devices/subsys0/state 2>/dev/null)" = "ONLINE" ]
+}
+
 i=0
 while [ "$i" -lt 60 ]; do
-    if [ "$(cat /sys/bus/msm_subsys/devices/subsys0/state 2>/dev/null)" = "ONLINE" ] && [ -e /dev/wlan ]; then
+    if modem_online && [ -e /dev/wlan ]; then
         echo ON > /dev/wlan 2>/dev/null || true
         break
     fi

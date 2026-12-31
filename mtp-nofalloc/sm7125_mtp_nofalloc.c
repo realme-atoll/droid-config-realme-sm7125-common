@@ -69,6 +69,8 @@ static int (*real_fallocate_fn)(int, int, off_t, off_t);
 static int (*real_fallocate64_fn)(int, int, off64_t, off64_t);
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_getevents_cv = PTHREAD_COND_INITIALIZER;
+static int g_getevents_waiters = 0;
 static int g_ep2_fd = -1;
 static int g_aio_init_tried = 0;
 static int g_aio_ok = 0;
@@ -112,13 +114,16 @@ static void aio_teardown_locked(void)
 {
     if (g_aio_ok) {
         struct sm7125_io_event ev;
+        unsigned long ctx = g_ctx;
         for (int i = 0; i < AIO_DEPTH; i++) {
             if (g_state[i] == SLOT_INFLIGHT)
-                syscall(SM7125_NR_io_cancel, g_ctx, &g_iocb[i], &ev);
+                syscall(SM7125_NR_io_cancel, ctx, &g_iocb[i], &ev);
         }
-        syscall(SM7125_NR_io_destroy, g_ctx);
-        g_ctx = 0;
         g_aio_ok = 0;
+        while (g_getevents_waiters > 0)
+            pthread_cond_wait(&g_getevents_cv, &g_mu);
+        syscall(SM7125_NR_io_destroy, ctx);
+        g_ctx = 0;
     }
     for (int i = 0; i < AIO_DEPTH; i++) {
         free(g_buf[i]);
@@ -284,6 +289,10 @@ ssize_t read(int fd, void *buf, size_t count)
 
     if (!aio_init_locked(fd)) {
         pthread_mutex_unlock(&g_mu);
+        if (!real_read_fn) {
+            errno = ENOSYS;
+            return -1;
+        }
         return real_read_fn(fd, buf, count);
     }
 
@@ -303,21 +312,30 @@ ssize_t read(int fd, void *buf, size_t count)
         }
 
         unsigned long ctx = g_ctx;
+        g_getevents_waiters++;
         pthread_mutex_unlock(&g_mu);
 
         struct sm7125_io_event evs[AIO_DEPTH];
         long n = syscall(SM7125_NR_io_getevents, ctx, 1L, (long)AIO_DEPTH, evs, NULL);
-        if (n < 0)
-            return -1;
-        if (n == 0)
-            continue;
+        int saved_errno = errno;
 
         pthread_mutex_lock(&g_mu);
+        g_getevents_waiters--;
+        if (g_getevents_waiters == 0)
+            pthread_cond_broadcast(&g_getevents_cv);
+
+        if (n < 0) {
+            pthread_mutex_unlock(&g_mu);
+            errno = saved_errno;
+            return -1;
+        }
         if (fd != g_ep2_fd || g_closing || !g_aio_ok) {
             pthread_mutex_unlock(&g_mu);
             errno = ESHUTDOWN;
             return -1;
         }
+        if (n == 0)
+            continue;
         for (long i = 0; i < n; i++) {
             uint64_t slot = evs[i].data;
             if (slot >= AIO_DEPTH || g_state[slot] != SLOT_INFLIGHT)
@@ -383,7 +401,7 @@ int fallocate(int fd, int mode, off_t offset, off_t len)
      * on vfat (mounted with flush), stalling buteo-mtp in D-state on large MTP
      * copies and blocking usb_moded. Skip preallocation on FAT; write() fills
      * the real bytes and still reports ENOSPC if full. */
-    if (is_vfat_fd(fd))
+    if (mode == 0 && is_vfat_fd(fd))
         return 0;
 
     ensure_syms();
@@ -396,7 +414,7 @@ int fallocate(int fd, int mode, off_t offset, off_t len)
 
 int fallocate64(int fd, int mode, off64_t offset, off64_t len)
 {
-    if (is_vfat_fd(fd))
+    if (mode == 0 && is_vfat_fd(fd))
         return 0;
 
     ensure_syms();

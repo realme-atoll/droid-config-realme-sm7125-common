@@ -22,10 +22,12 @@ PLATFORM_SDK_ROOT="${PLATFORM_SDK_ROOT:-$TREE_ROOT/sailfishos}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -d|--device)
+            [[ $# -ge 2 ]] || { echo "ERROR: $1 requires a device codename." >&2; exit 1; }
             TARGET_CODENAME="$2"
             shift 2
             ;;
         --variant)
+            [[ $# -ge 2 ]] || { echo "ERROR: $1 requires a variant (user|userdebug)." >&2; exit 1; }
             export BUILD_VARIANT="$2"
             shift 2
             ;;
@@ -40,6 +42,14 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+case "$BUILD_VARIANT" in
+    user|userdebug) ;;
+    *)
+        echo "ERROR: Invalid BUILD_VARIANT '$BUILD_VARIANT' (expected user or userdebug)." >&2
+        exit 1
+        ;;
+esac
 
 HADK_ENV="$SCRIPT_DIR/hadk.env-${TARGET_CODENAME}"
 if [[ ! -f "$HADK_ENV" ]]; then
@@ -192,22 +202,32 @@ stage_sdk() {
     sync_helper_repo "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/droid-hal-version" "https://github.com/mer-hybris/droid-hal-version.git"
     local fpd_dir="$TREE_ROOT/hybris/mw/sailfish-fpd-community"
     local fpd_tgz_bak="$TREE_ROOT/out/.droid-biometry-fp-0.0.0-${HABUILD_DEVICE}.tgz"
+    local fpd_owner_file="$fpd_dir/.droid-biometry-fp.device"
     local fpd_tmp_tgz=""
+    local script_base
+    script_base="$(basename "$SCRIPT_DIR")"
     mkdir -p "$TREE_ROOT/hybris/mw" "$TREE_ROOT/out"
-    if [[ -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" ]]; then
+    if [[ -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" ]] \
+        && [[ "$(cat "$fpd_owner_file" 2>/dev/null || true)" == "$HABUILD_DEVICE" ]]; then
         fpd_tmp_tgz="$(mktemp)"
         cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tmp_tgz"
         cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tgz_bak"
     fi
-    sync_helper_repo "$fpd_dir" "https://github.com/sailfishos-open/sailfish-fpd-community.git"
+    if ! sync_helper_repo "$fpd_dir" "https://github.com/sailfishos-open/sailfish-fpd-community.git"; then
+        [[ -n "$fpd_tmp_tgz" ]] && rm -f "$fpd_tmp_tgz"
+        exit 1
+    fi
     if [[ -n "$fpd_tmp_tgz" ]]; then
         cp -f "$fpd_tmp_tgz" "$fpd_dir/droid-biometry-fp-0.0.0.tgz"
         rm -f "$fpd_tmp_tgz"
+        printf '%s\n' "$HABUILD_DEVICE" > "$fpd_owner_file"
     elif [[ -f "$fpd_tgz_bak" ]]; then
         cp -f "$fpd_tgz_bak" "$fpd_dir/droid-biometry-fp-0.0.0.tgz"
+        printf '%s\n' "$HABUILD_DEVICE" > "$fpd_owner_file"
     elif [[ -f "$TREE_ROOT/out/target/product/${HABUILD_DEVICE}/system/lib64/libbiometry_fp_api.so" || -f "$TREE_ROOT/out/target/product/${HABUILD_DEVICE}/system/lib/libbiometry_fp_api.so" ]]; then
         HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
         cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tgz_bak"
+        printf '%s\n' "$HABUILD_DEVICE" > "$fpd_owner_file"
     else
         echo "ERROR: droid-biometry-fp-0.0.0.tgz and libbiometry_fp_api.so are missing; run --hal-only (option 1) to rebuild." >&2
         exit 1
@@ -239,7 +259,8 @@ stage_sdk() {
 
     # gcp_script syncs with --no-tags, which leaves external/libhybris without tags
     # (causing dhd's get_package_version() to fail running `git fetch --unshallow`).
-    if git -C "$TREE_ROOT/external/libhybris" rev-parse --git-dir >/dev/null 2>&1 \
+    if [[ "${SFOS_OFFLINE:-0}" != "1" ]] \
+        && git -C "$TREE_ROOT/external/libhybris" rev-parse --git-dir >/dev/null 2>&1 \
         && [[ -z "$(git -C "$TREE_ROOT/external/libhybris" tag -l 2>/dev/null)" ]]; then
         local libh_remote
         libh_remote="$(git -C "$TREE_ROOT/external/libhybris" remote | head -n1 || true)"
@@ -255,7 +276,7 @@ stage_sdk() {
         set -euo pipefail
         export ANDROID_ROOT='/parentroot${TREE_ROOT}'
         export RELEASE='${RELEASE}'
-        source \"\$ANDROID_ROOT/droid-config-realme-sm7125-common/hadk.env-${HABUILD_DEVICE}\"
+        source \"\$ANDROID_ROOT/${script_base}/hadk.env-${HABUILD_DEVICE}\"
         export RELEASE='${RELEASE}'
         cd \"\$ANDROID_ROOT\"
         if [ ! -e /srv/mer/targets/\${VENDOR}-\${DEVICE}-\${PORT_ARCH}/usr/bin/python ] && [ -e /srv/mer/targets/\${VENDOR}-\${DEVICE}-\${PORT_ARCH}/usr/bin/python3 ]; then
@@ -271,7 +292,7 @@ stage_sdk() {
         sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive --plus-repo \"\$LOCAL_REPO\" install --allow-unsigned-rpm --force-resolution droid-biometry-fp || true
         yes a | bash rpm/dhd/helpers/build_packages.sh --mw || true
         bash rpm/dhd/helpers/build_packages.sh --build=hybris/mw/sailfish-fpd-community --spec=rpm/sailfish-fpd-community.spec --no-auto-version || true
-        MTP_SHIM_SRC=\"\$ANDROID_ROOT/droid-config-realme-sm7125-common/mtp-nofalloc/sm7125_mtp_nofalloc.c\"
+        MTP_SHIM_SRC=\"\$ANDROID_ROOT/${script_base}/mtp-nofalloc/sm7125_mtp_nofalloc.c\"
         if [ -f \"\$MTP_SHIM_SRC\" ]; then
             mkdir -p \"\$ANDROID_ROOT/hybris/droid-configs/sparse/usr/lib64\"
             sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" gcc -O2 -shared -fPIC -Wall -Wextra -Werror \
@@ -279,7 +300,7 @@ stage_sdk() {
                 \"\$MTP_SHIM_SRC\" -pthread -ldl
         fi
         if [ "${has_udfps}" = "1" ]; then
-            PLUGIN_SRC=\"\$ANDROID_ROOT/droid-config-realme-sm7125-common/device-overlays/udfps/qml-plugin\"
+            PLUGIN_SRC=\"\$ANDROID_ROOT/${script_base}/device-overlays/udfps/qml-plugin\"
             if [ -f \"\$PLUGIN_SRC/sm7125udfps.pro\" ]; then
                 sb2 -t \"\${VENDOR}-\${DEVICE}-\${PORT_ARCH}\" -m sdk-install -R zypper --no-gpg-checks --non-interactive install qt5-qtdeclarative-devel qt5-qtdeclarative-qtquick-devel || true
                 PLUGIN_BUILD=\"\$HOME/sm7125udfps-build\"
@@ -314,7 +335,7 @@ stage_package() {
     tar_base="$(basename "$rootfs_tar")"
     pkg_release="${tar_base#"sfe-${DEVICE}-"}"
     pkg_release="${pkg_release%"${EXTRA_NAME}.tar.bz2"}"
-    if [[ -z "$pkg_release" || "$pkg_release" == "$tar_base" ]]; then
+    if [[ -z "$pkg_release" || "$pkg_release" == *.tar.bz2 || "$pkg_release" == "$tar_base" ]]; then
         resolve_latest_sailfish_release
         pkg_release="$RELEASE"
     fi

@@ -1,7 +1,6 @@
 [Unit]
 Description=Enable SM7125 QCA CLD3 WLAN driver (/dev/wlan)
 After=droid-hal-init.service
-ConditionPathExists=/dev/wlan
 
 [Service]
 Type=oneshot

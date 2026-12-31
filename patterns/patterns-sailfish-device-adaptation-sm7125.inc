@@ -63,6 +63,7 @@ Requires: rfkill
 Requires: geoclue-provider-hybris-binder
 Requires: sailfish-connman-plugin-suspend
 Requires: yamuisplash
+Requires: python3
 
 %description -n patterns-sailfish-device-adaptation-%{device}
 Pattern with packages for %{device} HW Adaptation

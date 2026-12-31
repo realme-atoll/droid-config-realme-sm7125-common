@@ -5,7 +5,10 @@ touch /dev/.coldboot_done
 export LD_LIBRARY_PATH=
 
 # Save systemd notify socket name to let droid-init-done.sh pick it up later
-echo $NOTIFY_SOCKET > /run/droid-hal/notify-socket-name
+if [ -n "${NOTIFY_SOCKET:-}" ]; then
+    mkdir -p /run/droid-hal 2>/dev/null || true
+    printf '%s\n' "$NOTIFY_SOCKET" > /run/droid-hal/notify-socket-name
+fi
 
 # Boot ADSP & CDSP subsystems early (matches SailfishOS-miatoll)
 [ -w /sys/kernel/boot_adsp/boot ] && echo 1 > /sys/kernel/boot_adsp/boot

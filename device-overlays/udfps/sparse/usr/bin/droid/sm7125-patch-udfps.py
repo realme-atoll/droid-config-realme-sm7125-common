@@ -21,8 +21,7 @@ COMPOSITOR_REPLACEMENTS = [
         "        DeviceInfo {\n"
         "            id: deviceInfo\n"
         "        }\n"
-        "    }\n"
-        "}\n",
+        "    }\n",
         "    Loader {\n"
         "        active: deviceInfo.hasHardwareKey(Qt.Key_HomePage)\n"
         '        source: "compositor/HardwareKeyHandler.qml"\n'
@@ -45,8 +44,7 @@ COMPOSITOR_REPLACEMENTS = [
         " && !topMenuLayerItem.exposed\n"
         "        onVisibleChanged: if (!visible && item) item.releaseHbm(false)\n"
         '        source: "file:///usr/share/sm7125-udfps/UdfpsOverlay.qml"\n'
-        "    }\n"
-        "}\n",
+        "    }\n",
     ),
 ]
 

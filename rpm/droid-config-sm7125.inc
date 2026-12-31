@@ -18,7 +18,7 @@ Obsoletes: ofono-configs-binder
 %include patterns/patterns-sailfish-device-adaptation-%{device}.inc
 %include patterns/patterns-sailfish-device-configuration-sm7125.inc
 
-%triggerin -n droid-config-%{device}-sailfish -- lipstick-jolla-home-qt5 lipstick-jolla-home-qt5-components jolla-camera jolla-settings-system mtp-vendor-configuration-sailfish
+%triggerin -n droid-config-%{device}-sailfish -- lipstick-jolla-home-qt5 lipstick-jolla-home-qt5-components jolla-camera jolla-settings-system jolla-settings-networking mtp-vendor-configuration-sailfish
 [ -x /usr/bin/droid/sm7125-patch-statusarea.py ] && /usr/bin/python3 /usr/bin/droid/sm7125-patch-statusarea.py || :
 [ -x /usr/bin/droid/sm7125-patch-notifications.py ] && /usr/bin/python3 /usr/bin/droid/sm7125-patch-notifications.py || :
 [ -x /usr/bin/droid/sm7125-patch-pininput.py ] && /usr/bin/python3 /usr/bin/droid/sm7125-patch-pininput.py || :

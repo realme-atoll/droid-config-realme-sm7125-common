@@ -59,7 +59,7 @@ if [ -w "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" ]; then
     echo WINNCM > "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
 fi
 
-[ -e "$G/os_desc/b.1" ] || ln -s "$G/configs/b.1" "$G/os_desc/b.1" 2>/dev/null || true
+[ -e "$G/os_desc/b.1" ] || [ -L "$G/os_desc/b.1" ] || ln -s "$G/configs/b.1" "$G/os_desc/b.1" 2>/dev/null || true
 
 # Disable non-Android g_ether developer_mode.ini when developer_mode-android.ini
 # is present so usb_moded does not expose a duplicate developer_mode entry.

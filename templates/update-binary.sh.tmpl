@@ -37,10 +37,20 @@ else
     abort "Missing tool: gzip or pigz"
 fi
 
+ui_print "- Validating archive..."
+unzip -l "$ZIPFILE" "sailfishos-rootfs.tar.gz" 2>/dev/null | grep -q "sailfishos-rootfs.tar.gz" \
+    || abort "Missing sailfishos-rootfs.tar.gz in archive"
+[ -e "/dev/block/by-name/boot" ] || abort "Missing /dev/block/by-name/boot"
+[ -e "/dev/block/by-name/dtbo" ] || abort "Missing /dev/block/by-name/dtbo"
+
+ui_print "- Mounting /data..."
+mount /data >/dev/null 2>&1 || true
+grep -q ' /data ' /proc/mounts || abort "/data must be formatted/mounted before flashing Sailfish OS"
+
 MIN_KB=__MIN_KB__
 for cand in /tmp /data/local/tmp /cache /sdcard; do
     mkdir -p "$cand" 2>/dev/null || continue
-    AVAIL_KB=$(df -k "$cand" 2>/dev/null | awk 'NR==2 {print $4}')
+    AVAIL_KB=$(df -Pk "$cand" 2>/dev/null | awk 'NR==2 {print $4}')
     case "$AVAIL_KB" in
         ''|*[!0-9]*) continue ;;
     esac
@@ -52,10 +62,6 @@ done
 [ -n "$WORK" ] || abort "Need at least $((MIN_KB / 1024)) MB free in /tmp, /data/local/tmp, /cache, or /sdcard"
 mkdir -p "$WORK" || abort "Cannot create $WORK"
 ui_print "- Staging dir: $WORK"
-
-ui_print "- Mounting /data..."
-mount /data >/dev/null 2>&1 || true
-grep -q ' /data ' /proc/mounts || abort "/data must be formatted/mounted before flashing Sailfish OS"
 
 flash_img() {
     ARC="$1"
