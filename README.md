@@ -22,7 +22,7 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
   - `usr/bin/droid/sm7125-patch-storage.py` — `MemInfoItem.qml` UFS LUN (`sda..sdg`) total size + `PartitionModel.Mass`
   - `usr/bin/droid/sm7125-patch-datacounters.py` — `datacounters/mainpage.qml` `rmnet_data*` fallback for IPv6-only/CLAT mobile networks
 - `device-overlays/` — feature and per-device overlays layered on top of `sparse/` by `build.sh`:
-  - `RMX2061/`, `RMX2170/`, `RMX3081/` — per-panel `lipstick-cutout.txt` (`[[0, 0, 253, 108]]` dual pill on `RMX2061`; `[[0, 0, 154, 110]]` hole-punch on `RMX2170`/`RMX3081`)
+  - `RMX2061/`, `RMX2170/`, `RMX3081/` — per-panel `lipstick-cutout.txt` (`[[0, 0, 253, 108]]` dual pill on `RMX2061`; `[[0, 0, 154, 140]]` hole-punch on `RMX2170`/`RMX3081`)
   - `udfps/` — optical UDFPS feature overlay (`DEVICE_OVERLAYS="udfps"`): `Sm7125.Udfps` QML plugin (`qml-plugin/`), `UdfpsOverlay.qml`, `udfps_icon_pressed.png`, and `sm7125-patch-udfps.py` (`compositor.qml` loader, conditional `LockItem.qml` carrier spacer, `PinInput.qml` DBus keypad guard)
 - `patches/` — Hybris 18.1 patch sets applied by `apply-patches.sh` (`[tree_root] [--group pass1|pass2] [--only <patch>] [--revert]`):
   - `pass1/` (applied for Pass 1, reverted before `hybris-patches`, re-applied in Pass 2):
