@@ -29,6 +29,13 @@ ui_print "========================================"
 for tool in unzip dd simg2img od tar mount df; do
     command -v "$tool" >/dev/null 2>&1 || abort "Missing tool: $tool"
 done
+if command -v pigz >/dev/null 2>&1; then
+    DECOMP="pigz"
+elif command -v gzip >/dev/null 2>&1; then
+    DECOMP="gzip"
+else
+    abort "Missing tool: gzip or pigz"
+fi
 
 MIN_KB=__MIN_KB__
 for cand in /tmp /data/local/tmp /cache /sdcard; do
@@ -67,11 +74,11 @@ flash_img() {
         dd if="$TMP" of="$DEST" bs=4M conv=fsync || abort "dd failed: $LABEL"
     fi
     rm -f "$TMP"
-    sync
 }
 
 flash_img "images/boot.img" "/dev/block/by-name/boot" "boot (hybris-boot)"
 flash_img "images/dtbo.img" "/dev/block/by-name/dtbo" "dtbo"
+sync
 
 reset_super_parts() {
     [ -e /dev/block/by-name/super ] || return 0
@@ -136,9 +143,16 @@ elif [ -d "$HOME_BAK" ]; then
 fi
 rm -rf "$FS_DST"
 mkdir -p "$FS_DST" || abort "Cannot create $FS_DST"
-unzip -p "$ZIPFILE" "sailfishos-rootfs.tar.bz2" > "$WORK/rootfs.tar.bz2" || abort "Failed extracting rootfs"
-tar --numeric-owner -xjpf "$WORK/rootfs.tar.bz2" -C "$FS_DST" || abort "Failed unpacking Sailfish OS rootfs"
-rm -f "$WORK/rootfs.tar.bz2"
+ui_print "- Unpacking Sailfish OS rootfs ($DECOMP)..."
+UZ_RC="$WORK/unzip.rc"
+GZ_RC="$WORK/gz.rc"
+rm -f "$UZ_RC" "$GZ_RC"
+(unzip -p "$ZIPFILE" "sailfishos-rootfs.tar.gz"; echo $? > "$UZ_RC") \
+    | ("$DECOMP" -dc; echo $? > "$GZ_RC") \
+    | tar --numeric-owner -xpf - -C "$FS_DST" || abort "Failed unpacking Sailfish OS rootfs"
+[ "$(cat "$UZ_RC" 2>/dev/null)" = "0" ] || abort "Failed extracting sailfishos-rootfs.tar.gz"
+[ "$(cat "$GZ_RC" 2>/dev/null)" = "0" ] || abort "Failed decompressing sailfishos-rootfs.tar.gz"
+rm -f "$UZ_RC" "$GZ_RC"
 mkdir -p "$FS_DST/system" "$FS_DST/vendor" "$FS_DST/odm" "$FS_DST/product" "$FS_DST/system_ext" || abort "Failed creating Android mountpoint dirs"
 if [ "$PRESERVED_HOME" -eq 1 ] && [ -d "$HOME_BAK" ]; then
     ui_print "- Restoring existing user data (/home)..."

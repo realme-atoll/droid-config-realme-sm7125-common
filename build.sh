@@ -326,11 +326,32 @@ stage_package() {
 
     cp -f "$out_dir/hybris-boot.img" "$stage/images/boot.img"
     cp -f "$out_dir/dtbo.img" "$stage/images/dtbo.img"
-    cp -f "$rootfs_tar" "$stage/sailfishos-rootfs.tar.bz2"
 
-    local rootfs_bytes min_kb
-    rootfs_bytes="$(stat -c%s "$stage/sailfishos-rootfs.tar.bz2" 2>/dev/null || stat -f%z "$stage/sailfishos-rootfs.tar.bz2")"
-    min_kb=$(( rootfs_bytes / 1024 + 262144 ))
+    # Repack bzip2 -> gzip at the tar-stream level (no untar/retar, preserves all
+    # metadata/owners/modes/symlinks/xattrs) and store uncompressed in the zip so
+    # recovery streams straight through pigz/gzip instead of single-threaded bzip2.
+    local -a bz_dec=(bzip2 -dc) gz_enc=(gzip -6)
+    if command -v lbzip2 >/dev/null 2>&1; then
+        bz_dec=(lbzip2 -dc)
+    elif command -v pbzip2 >/dev/null 2>&1; then
+        bz_dec=(pbzip2 -dc)
+    fi
+    if command -v pigz >/dev/null 2>&1; then
+        gz_enc=(pigz -6)
+    fi
+    echo ">>> Repacking $(basename "$rootfs_tar") -> sailfishos-rootfs.tar.gz (${bz_dec[0]} | ${gz_enc[0]})..."
+    "${bz_dec[@]}" "$rootfs_tar" | "${gz_enc[@]}" > "$stage/sailfishos-rootfs.tar.gz"
+
+    # Rootfs is streamed directly in recovery, so staging only needs room for the
+    # largest partition image (boot.img / dtbo.img) plus headroom.
+    local max_img_bytes=0 f sz min_kb
+    for f in "$stage/images/"*; do
+        [[ -f "$f" ]] || continue
+        sz="$(stat -c%s "$f" 2>/dev/null || stat -f%z "$f")"
+        (( sz > max_img_bytes )) && max_img_bytes="$sz"
+    done
+    min_kb=$(( max_img_bytes / 1024 + 65536 ))
+    (( min_kb < 196608 )) && min_kb=196608
 
     printf '# Sailfish OS Recovery Installer\n' > "$stage/META-INF/com/google/android/updater-script"
     sed -e "s|__RELEASE__|${pkg_release}|g" -e "s|__DEVICE__|${HABUILD_DEVICE}|g" -e "s|__MIN_KB__|${min_kb}|g" \
@@ -340,7 +361,11 @@ stage_package() {
         "$SCRIPT_DIR/templates/FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl" > "$stage/FLASH_INSTRUCTIONS.txt"
 
     rm -f "$out_zip"
-    (cd "$stage" && zip -r -1 "$out_zip" META-INF images sailfishos-rootfs.tar.bz2 FLASH_INSTRUCTIONS.txt)
+    (
+        cd "$stage"
+        zip -r -1 "$out_zip" META-INF images FLASH_INSTRUCTIONS.txt
+        zip -0 "$out_zip" sailfishos-rootfs.tar.gz
+    )
     rm -rf "$stage"
     echo ">>> Recovery-flashable Sailfish OS zip ready: $out_zip"
     ls -lh "$out_zip"
