@@ -8,7 +8,7 @@ from qmlpatch import patch_file
 
 LABEL = "sm7125-patch-storage"
 MEM_INFO_PATH = "/usr/share/jolla-settings/pages/about/components/MemInfoItem.qml"
-MARKER = "sm7125 flash fallback v2"
+MARKER = "sm7125 flash fallback"
 
 FLASH_REPLACEMENTS = [
     (
