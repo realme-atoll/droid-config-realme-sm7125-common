@@ -28,3 +28,4 @@ Obsoletes: ofono-configs-binder
 %if 0%{?have_udfps}
 [ -x /usr/bin/droid/sm7125-patch-udfps.py ] && /usr/bin/python3 /usr/bin/droid/sm7125-patch-udfps.py || :
 %endif
+[ -x /usr/bin/droid/sm7125-patch-cutout.py ] && /usr/bin/python3 /usr/bin/droid/sm7125-patch-cutout.py || :

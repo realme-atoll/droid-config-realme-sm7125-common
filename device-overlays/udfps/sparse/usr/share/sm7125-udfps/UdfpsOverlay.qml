@@ -15,12 +15,14 @@ Item {
     property bool unlockedOnce: false
     property bool hbmPressed: false
     property bool ringCooldown: false
+    // Suppresses mce's spurious Identify/Abort blip (~600 ms after auth completes).
+    property bool justIdentified: false
     // Allow enrollment before the first post-boot unlock (e.g. Setup Wizard);
     // keep IDENTIFYING/VERIFYING gated on unlockedOnce for PIN-first cold boot.
     property bool active: !pinVisible &&
                           (fpState === "FPSTATE_ENROLLING" ||
                            (unlockedOnce &&
-                            (fpState === "FPSTATE_IDENTIFYING" ||
+                            ((fpState === "FPSTATE_IDENTIFYING" && !justIdentified) ||
                              fpState === "FPSTATE_VERIFYING")))
 
     readonly property real shortSide: Math.min(udfps.width, udfps.height)
@@ -50,8 +52,14 @@ Item {
     }
 
     onFpStateChanged: {
-        if (fpState === "FPSTATE_ENROLLING")
+        if (fpState === "FPSTATE_ENROLLING") {
             pinVisible = false
+            justIdentified = false
+            postIdentifySuppressTimer.stop()
+        } else if (fpState === "FPSTATE_VERIFYING") {
+            justIdentified = false
+            postIdentifySuppressTimer.stop()
+        }
     }
 
     onActiveChanged: {
@@ -73,6 +81,13 @@ Item {
         onTriggered: udfps.ringCooldown = false
     }
 
+    Timer {
+        id: postIdentifySuppressTimer
+        interval: 1500
+        repeat: false
+        onTriggered: udfps.justIdentified = false
+    }
+
     DBusInterface {
         id: fpd
         bus: DBus.SystemBus
@@ -83,6 +98,11 @@ Item {
 
         function stateChanged(newState) {
             udfps.fpState = newState
+        }
+
+        function identified(finger) {
+            udfps.justIdentified = true
+            postIdentifySuppressTimer.restart()
         }
 
         Component.onCompleted: {
@@ -102,8 +122,19 @@ Item {
         signalsEnabled: true
 
         function tklock_mode_ind(mode) {
-            if (mode === "unlocked")
+            if (mode === "unlocked") {
                 udfps.unlockedOnce = true
+            } else if (mode === "locked") {
+                udfps.justIdentified = false
+                postIdentifySuppressTimer.stop()
+            }
+        }
+
+        function display_status_ind(status) {
+            if (status === "off") {
+                udfps.justIdentified = false
+                postIdentifySuppressTimer.stop()
+            }
         }
     }
 
