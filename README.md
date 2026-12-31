@@ -24,16 +24,18 @@ Follows the Sailfish OS HADK convention using official `mer-hybris/droid-system-
 - `device-overlays/` — feature and per-device overlays layered on top of `sparse/` by `build.sh`:
   - `RMX2061/`, `RMX2170/`, `RMX3081/` — per-panel `lipstick-cutout.txt` (`[[0, 0, 253, 108]]` dual pill on `RMX2061`; `[[0, 0, 154, 110]]` hole-punch on `RMX2170`/`RMX3081`)
   - `udfps/` — optical UDFPS feature overlay (`DEVICE_OVERLAYS="udfps"`): `Sm7125.Udfps` QML plugin (`qml-plugin/`), `UdfpsOverlay.qml`, `udfps_icon_pressed.png`, and `sm7125-patch-udfps.py` (`compositor.qml` loader, conditional `LockItem.qml` carrier spacer, `PinInput.qml` DBus keypad guard)
-- `patches/` — flat Hybris 18.1 patch set applied by `apply-patches.sh`:
-  - `0001-build-make-fs-config-generator-py3.patch` — Python 3 compatibility for `fs_config_generator.py`
-  - `0002-system-core-fix-flattened-apexes.patch` — flattened APEX support (`OVERRIDE_TARGET_FLATTEN_APEX=true`, from `SailfishOS-miatoll`)
-  - `0003-frameworks-av-allow-codec2-without-omx.patch` — Codec2 encoder enumeration without `IOmxStore`
-  - `0004-frameworks-av-disable-slow-jpeg-mode.patch` — keep JPEG stream attached during IMX682 flash precapture
-  - `0005-frameworks-av-allow-graphic-metadata-buffer-64bit.patch` — 64-bit `libdroidmedia` video encoding via `c2.qti.avc.encoder`
-  - `0006-frameworks-av-split-sps-pps-from-idr-codecconfig.patch` — split SPS/PPS from IDR in `CODECCONFIG`/sync frames for playable MP4s
-  - `0007-droidmedia-revert-metadata-stride-abi.patch` — match Jolla `gstreamer1.0-droid-0.20260508.1` ABI
-  - `0008-fake-crypt-keymaster41.patch` — Keymaster 4.1 support for `external/fake_crypt` on Android 11
-  - `0009-sailfish-fpd-community-user0-fpdata.patch` — force Android user `0` and `/data/vendor_de/0/fpdata` for Oplus Goodix FP HAL
+- `patches/` — Hybris 18.1 patch sets applied by `apply-patches.sh` (`[tree_root] [--group pass1|pass2] [--only <patch>] [--revert]`):
+  - `pass1/` (applied for Pass 1, reverted before `hybris-patches`, re-applied in Pass 2):
+    - `0001-build-make-fs-config-generator-py3.patch` — Python 3 compatibility for `fs_config_generator.py`
+    - `0002-frameworks-av-allow-codec2-without-omx.patch` — Codec2 encoder enumeration without `IOmxStore`
+    - `0003-frameworks-av-disable-slow-jpeg-mode.patch` — keep JPEG stream attached during IMX682 flash precapture
+    - `0004-frameworks-av-allow-graphic-metadata-buffer-64bit.patch` — 64-bit `libdroidmedia` video encoding via `c2.qti.avc.encoder`
+    - `0005-frameworks-av-split-sps-pps-from-idr-codecconfig.patch` — split SPS/PPS from IDR in `CODECCONFIG`/sync frames for playable MP4s
+  - `pass2/` (applied only in Pass 2 after `hybris-patches` and helper repos):
+    - `0001-system-core-fix-flattened-apexes.patch` — flattened APEX support (`OVERRIDE_TARGET_FLATTEN_APEX=true`, from `SailfishOS-miatoll`)
+    - `0002-droidmedia-revert-metadata-stride-abi.patch` — match Jolla `gstreamer1.0-droid-0.20260508.1` ABI
+    - `0003-fake-crypt-keymaster41.patch` — Keymaster 4.1 support for `external/fake_crypt` on Android 11
+    - `0004-sailfish-fpd-community-user0-fpdata.patch` — force Android user `0` and `/data/vendor_de/0/fpdata` for Oplus Goodix FP HAL
 - `templates/` — standalone `update-binary.sh.tmpl` and `FLASH_INSTRUCTIONS_RECOVERY.txt.tmpl`
 - `build.sh` — standalone builder (`./droid-config-realme-sm7125-common/build.sh [-d <codename>] [--variant <user|userdebug>] [--rebuild-system] [--refresh-sdk] [--hal-only | --sdk-only | --package-only]`)
 
@@ -51,8 +53,8 @@ Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl
    ```bash
    ./droid-config-realme-sm7125-common/build.sh -d <CODENAME> --variant user
    ```
-   - Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with patches `0001`, `0003`–`0006`) and stamps `out/droid-system-imgs/<CODENAME>/.pass1_stamp`, rebuilding automatically whenever Pass 1 inputs or `BUILD_VARIANT` change (or with `--rebuild-system`).
-   - Pass 2 clones/updates `sailfish-fpd-community`, `fake_crypt`, and `rpm/dhd`, applies `hybris-patches` and `patches/0001`–`0009`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
+   - Pass 1 builds unpatched LineageOS 18.1 `system`/`vendor`/`odm`/`product`/`system_ext` images (with `patches/pass1/0001`–`0005`) and stamps `out/droid-system-imgs/<CODENAME>/.pass1_stamp`, rebuilding automatically whenever Pass 1 inputs or `BUILD_VARIANT` change (or with `--rebuild-system`).
+   - Pass 2 clones/updates `sailfish-fpd-community`, `fake_crypt`, and `rpm/dhd`, applies `hybris-patches` and `patches/{pass1,pass2}`, builds `hybris-hal`, `hybris-boot`, `dtboimage`, `droidmedia`, `fake_crypt`, and `Sm7125.Udfps` (when `DEVICE_OVERLAYS` includes `udfps`).
    - SDK stage updates `droid-system-device`, `droid-hal-configs`, and `droid-hal-version`, recreates the SDK target automatically if its `VERSION_ID` differs from `RELEASE` (or with `--refresh-sdk`), builds RPMs/rootfs, and packages `out/target/product/<CODENAME>/SailfishOS-5.2.0.23-Hybris18.1-<CODENAME>-*-recovery.zip` (creates 16 MiB dummy ext4 logical partitions in `super` only for missing `system`/`system_ext`/`product`/`vendor`/`odm` entries).
    - Set `SFOS_OFFLINE=1` to skip helper repo fetches during offline rebuilds.
 

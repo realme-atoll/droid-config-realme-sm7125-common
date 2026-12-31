@@ -61,16 +61,9 @@ stage_hal() {
     local dummy_anim="$TREE_ROOT/.sfos_dummy_bootanimation.zip"
     [[ -f "$dummy_anim" ]] || python3 "$SCRIPT_DIR/scripts/sfos_tools.py" empty-zip "$dummy_anim"
 
-    local pass1_patches=(
-        "$SCRIPT_DIR/patches/0001-build-make-fs-config-generator-py3.patch"
-        "$SCRIPT_DIR/patches/0003-frameworks-av-allow-codec2-without-omx.patch"
-        "$SCRIPT_DIR/patches/0004-frameworks-av-disable-slow-jpeg-mode.patch"
-        "$SCRIPT_DIR/patches/0005-frameworks-av-allow-graphic-metadata-buffer-64bit.patch"
-        "$SCRIPT_DIR/patches/0006-frameworks-av-split-sps-pps-from-idr-codecconfig.patch"
-    )
     local stamp_file="$ds_img_dir/.pass1_stamp"
     local pass1_stamp
-    pass1_stamp="$(compute_pass1_stamp "${pass1_patches[@]}")"
+    pass1_stamp="$(compute_pass1_stamp "$SCRIPT_DIR/patches/pass1"/*.patch)"
 
     local need_ds_imgs=0
     if [[ "$REBUILD_SYSTEM" -eq 1 ]]; then
@@ -110,13 +103,7 @@ stage_hal() {
         if [[ -L "$TREE_ROOT/external/chromium-webview/Android.mk" && ! -e "$TREE_ROOT/external/chromium-webview/Android.mk" ]]; then
             rm -f "$TREE_ROOT/external/chromium-webview/Android.mk"
         fi
-        local applied_pass1=()
-        for p in "${pass1_patches[@]}"; do
-            if [[ -f "$p" ]] && ! patch -p1 -R --dry-run -s -f -i "$p" >/dev/null 2>&1; then
-                patch -p1 -N -s -f -i "$p"
-                applied_pass1+=("$p")
-            fi
-        done
+        bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT" --group pass1
         echo ">>> Pass 1/2: Building unpatched LineageOS 18.1 droid-system images (flattened APEX)..."
         set +u
         # shellcheck disable=SC1091
@@ -134,9 +121,7 @@ stage_hal() {
             cp -f "$out_dir/${part}.img" "$ds_img_dir/${part}.img"
         done
         printf '%s\n' "$pass1_stamp" > "$stamp_file"
-        for p in "${applied_pass1[@]}"; do
-            patch -p1 -R -s -f -i "$p"
-        done
+        bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT" --group pass1 --revert
     else
         echo ">>> Using cached droid-system images in $ds_img_dir"
     fi
@@ -177,6 +162,8 @@ stage_hal() {
     [[ -f "$hb_img" ]] && python3 "$SCRIPT_DIR/scripts/sfos_tools.py" verify-bootimg "$hb_img"
 
     HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
+    mkdir -p "$TREE_ROOT/out"
+    cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$TREE_ROOT/out/.droid-biometry-fp-0.0.0-${HABUILD_DEVICE}.tgz"
 
     local dm_ver="0.20260508.1"
     mkdir -p "$TREE_ROOT/rpm"
@@ -203,6 +190,29 @@ stage_sdk() {
     sync_helper_repo "$TREE_ROOT/rpm/dhd" "https://github.com/mer-hybris/droid-hal-device.git"
     sync_helper_repo "$TREE_ROOT/hybris/droid-configs/droid-configs-device" "https://github.com/mer-hybris/droid-hal-configs.git"
     sync_helper_repo "$TREE_ROOT/hybris/droid-hal-version-${DEVICE}/droid-hal-version" "https://github.com/mer-hybris/droid-hal-version.git"
+    local fpd_dir="$TREE_ROOT/hybris/mw/sailfish-fpd-community"
+    local fpd_tgz_bak="$TREE_ROOT/out/.droid-biometry-fp-0.0.0-${HABUILD_DEVICE}.tgz"
+    local fpd_tmp_tgz=""
+    mkdir -p "$TREE_ROOT/hybris/mw" "$TREE_ROOT/out"
+    if [[ -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" ]]; then
+        fpd_tmp_tgz="$(mktemp)"
+        cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tmp_tgz"
+        cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tgz_bak"
+    fi
+    sync_helper_repo "$fpd_dir" "https://github.com/sailfishos-open/sailfish-fpd-community.git"
+    if [[ -n "$fpd_tmp_tgz" ]]; then
+        cp -f "$fpd_tmp_tgz" "$fpd_dir/droid-biometry-fp-0.0.0.tgz"
+        rm -f "$fpd_tmp_tgz"
+    elif [[ -f "$fpd_tgz_bak" ]]; then
+        cp -f "$fpd_tgz_bak" "$fpd_dir/droid-biometry-fp-0.0.0.tgz"
+    elif [[ -f "$TREE_ROOT/out/target/product/${HABUILD_DEVICE}/system/lib64/libbiometry_fp_api.so" || -f "$TREE_ROOT/out/target/product/${HABUILD_DEVICE}/system/lib/libbiometry_fp_api.so" ]]; then
+        HABUILD_DEVICE="$HABUILD_DEVICE" bash "$fpd_dir/rpm/copy-hal.sh"
+        cp -f "$fpd_dir/droid-biometry-fp-0.0.0.tgz" "$fpd_tgz_bak"
+    else
+        echo "ERROR: droid-biometry-fp-0.0.0.tgz and libbiometry_fp_api.so are missing; run --hal-only (option 1) to rebuild." >&2
+        exit 1
+    fi
+    bash "$SCRIPT_DIR/patches/apply-patches.sh" "$TREE_ROOT" --only 0004-sailfish-fpd-community-user0-fpdata.patch
 
     local dhd_inc="$TREE_ROOT/rpm/dhd/droid-hal-device.inc"
     [[ -f "$dhd_inc" ]] && python3 "$SCRIPT_DIR/scripts/sfos_tools.py" patch-dhd-inc "$dhd_inc"
@@ -289,6 +299,8 @@ stage_sdk() {
             mce-plugin-libhybris pulseaudio-modules-droid qt5-qpa-hwcomposer-plugin \
             ngfd-plugin-native-vibrator hybris-libsensorfw-qt5-binder qtscenegraph-adaptation || true
         bash rpm/dhd/helpers/build_packages.sh --version
+        # Remove previous root-owned mic output so mic never blocks on the overwrite Y/n prompt
+        sudo rm -rf \"\$ANDROID_ROOT\"/SailfishOS*-\"\${DEVICE}\"*/
         bash rpm/dhd/helpers/build_packages.sh --mic
     "
 }
