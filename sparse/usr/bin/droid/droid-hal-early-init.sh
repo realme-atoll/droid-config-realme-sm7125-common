@@ -19,10 +19,10 @@ if [ ! -e /dev/binder ] && grep -qw binder /proc/filesystems; then
     chmod 0755 /dev/binderfs 2>/dev/null || true
 fi
 if [ -d /dev/binderfs ]; then
-    for b in binder hwbinder vndbinder; do
+    for b in binder hwbinder vndbinder puddlejumper hwpuddlejumper vndpuddlejumper; do
         if [ -e "/dev/binderfs/$b" ]; then
             chmod 0666 "/dev/binderfs/$b" 2>/dev/null || true
-            [ -e "/dev/$b" ] || ln -s "/dev/binderfs/$b" "/dev/$b" 2>/dev/null || true
+            [ -e "/dev/$b" ] || ln -sf "/dev/binderfs/$b" "/dev/$b" 2>/dev/null || true
         fi
     done
 fi
@@ -48,6 +48,31 @@ for sg in /sys/class/scsi_generic/sg*; do
             ;;
     esac
 done
+
+# Hide disabled vendor.vibrator-1-0 (see overrides.rc) from /vendor/etc/vintf/manifest.xml
+# so host hwservicemanager does not loop ctl.interface_start when clients (e.g. Waydroid
+# HALIUM_11 via /dev/host_hwbinder) look up android.hardware.vibrator@1.0::IVibrator/default.
+if [ -f /vendor/etc/vintf/manifest.xml ] && ! grep -q ' /vendor/etc/vintf/manifest.xml ' /proc/mounts; then
+    python3 - <<'PY' 2>/dev/null || true
+import xml.etree.ElementTree as ET
+src = "/vendor/etc/vintf/manifest.xml"
+dst = "/run/sm7125-vendor-manifest.xml"
+tree = ET.parse(src)
+root = tree.getroot()
+removed = 0
+for hal in list(root.findall("hal")):
+    name = hal.find("name")
+    if name is not None and name.text and name.text.strip() == "android.hardware.vibrator":
+        root.remove(hal)
+        removed += 1
+if removed:
+    tree.write(dst, encoding="utf-8", xml_declaration=True)
+PY
+    if [ -s /run/sm7125-vendor-manifest.xml ]; then
+        chmod 0644 /run/sm7125-vendor-manifest.xml 2>/dev/null || true
+        mount --bind /run/sm7125-vendor-manifest.xml /vendor/etc/vintf/manifest.xml 2>/dev/null || true
+    fi
+fi
 
 # Match Ubuntu Touch sm7125-subsys.sh: ensure Android user-0 fpdata dirs exist
 # for Oplus Goodix optical fingerprint HAL (hardcodes /data/vendor_de/0/fpdata).

@@ -45,11 +45,28 @@ echo "$SERIAL" > "$G/strings/0x409/serialnumber" 2>/dev/null || true
 echo "realme" > "$G/strings/0x409/manufacturer" 2>/dev/null || true
 echo "$MODEL" > "$G/strings/0x409/product" 2>/dev/null || true
 
-for fn in rndis.rndis ffs.mtp mass_storage.usb0; do
+# Free usb0 if hybris-boot's init-debug created functions/rndis.usb0.
+for old in rndis.usb0 rndis.rndis; do
+    [ -d "$G/functions/$old" ] && rmdir "$G/functions/$old" 2>/dev/null || true
+done
+
+for fn in ncm.usb0 ffs.mtp mass_storage.usb0; do
     mkdir -p "$G/functions/$fn" 2>/dev/null || true
 done
 
+# Advertise WINNCM so Windows 10/11 binds UsbNcm.sys natively alongside macOS/Linux CDC-NCM.
+if [ -w "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" ]; then
+    echo WINNCM > "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
+fi
+
 [ -e "$G/os_desc/b.1" ] || ln -s "$G/configs/b.1" "$G/os_desc/b.1" 2>/dev/null || true
+
+# Disable non-Android g_ether developer_mode.ini when developer_mode-android.ini
+# is present so usb_moded does not expose a duplicate developer_mode entry.
+if [ -f /etc/usb-moded/dyn-modes/developer_mode-android.ini ] \
+        && [ -f /etc/usb-moded/dyn-modes/developer_mode.ini ]; then
+    mv -f /etc/usb-moded/dyn-modes/developer_mode.ini /etc/usb-moded/dyn-modes/developer_mode.ini.disabled 2>/dev/null || true
+fi
 
 mkdir -p /dev/mtp 2>/dev/null || true
 exit 0
