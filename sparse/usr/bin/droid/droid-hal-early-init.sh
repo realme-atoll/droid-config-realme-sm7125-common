@@ -34,8 +34,9 @@ fi
 # Match SailfishOS-miatoll: bind-mount 64-bit audio helper libs over /vendor/lib/
 # paths hardcoded inside audio.primary.atoll.so when loaded by 64-bit pulseaudio.
 for lib in libqtigef.so soundfx/libqcompostprocbundle.so soundfx/libqcomvisualizer.so; do
-    if [ -f "/vendor/lib64/$lib" ] && [ -f "/vendor/lib/$lib" ]; then
-        mount --bind "/vendor/lib64/$lib" "/vendor/lib/$lib" 2>/dev/null || true
+    if [ -f "/vendor/lib64/$lib" ] && [ -f "/vendor/lib/$lib" ] \
+        && ! awk -v p="/vendor/lib/$lib" '$2 == p { found = 1 } END { exit !found }' /proc/mounts; then
+        mount --bind "/vendor/lib64/$lib" "/vendor/lib/$lib" || true
     fi
 done
 
@@ -52,25 +53,35 @@ done
 # Hide disabled vendor.vibrator-1-0 (see overrides.rc) from /vendor/etc/vintf/manifest.xml
 # so host hwservicemanager does not loop ctl.interface_start when clients (e.g. Waydroid
 # HALIUM_11 via /dev/host_hwbinder) look up android.hardware.vibrator@1.0::IVibrator/default.
-if [ -f /vendor/etc/vintf/manifest.xml ] && ! grep -q ' /vendor/etc/vintf/manifest.xml ' /proc/mounts; then
-    python3 - <<'PY' 2>/dev/null || true
+if [ -f /vendor/etc/vintf/manifest.xml ] \
+    && ! awk '$2 == "/vendor/etc/vintf/manifest.xml" { found = 1 } END { exit !found }' /proc/mounts; then
+    python3 - <<'PY' || true
+import os
+import sys
 import xml.etree.ElementTree as ET
 src = "/vendor/etc/vintf/manifest.xml"
 dst = "/run/sm7125-vendor-manifest.xml"
-tree = ET.parse(src)
-root = tree.getroot()
-removed = 0
-for hal in list(root.findall("hal")):
-    name = hal.find("name")
-    if name is not None and name.text and name.text.strip() == "android.hardware.vibrator":
-        root.remove(hal)
-        removed += 1
-if removed:
-    tree.write(dst, encoding="utf-8", xml_declaration=True)
+tmp = dst + ".tmp"
+try:
+    tree = ET.parse(src)
+    root = tree.getroot()
+    removed = 0
+    for hal in list(root.findall("hal")):
+        name = hal.find("name")
+        if name is not None and name.text and name.text.strip() == "android.hardware.vibrator":
+            root.remove(hal)
+            removed += 1
+    if removed:
+        tree.write(tmp, encoding="utf-8", xml_declaration=True)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+except Exception as exc:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    print(f"droid-hal-early-init: failed to filter {src}: {exc}", file=sys.stderr)
 PY
     if [ -s /run/sm7125-vendor-manifest.xml ]; then
-        chmod 0644 /run/sm7125-vendor-manifest.xml 2>/dev/null || true
-        mount --bind /run/sm7125-vendor-manifest.xml /vendor/etc/vintf/manifest.xml 2>/dev/null || true
+        mount --bind /run/sm7125-vendor-manifest.xml /vendor/etc/vintf/manifest.xml || true
     fi
 fi
 

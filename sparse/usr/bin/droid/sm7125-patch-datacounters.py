@@ -97,7 +97,7 @@ REPLACEMENTS = [
         "    Timer {\n"
         "        interval: 2000\n"
         "        repeat: true\n"
-        "        running: Qt.application.active\n"
+        "        running: Qt.application.active && mainPage.status === PageStatus.Active\n"
         "        triggeredOnStart: true\n"
         "        onTriggered: mainPage._sm7125RefreshRmnet()\n"
         "    }\n"

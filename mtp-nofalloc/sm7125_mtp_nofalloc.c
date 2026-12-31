@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef MSDOS_SUPER_MAGIC
@@ -316,7 +317,9 @@ ssize_t read(int fd, void *buf, size_t count)
         pthread_mutex_unlock(&g_mu);
 
         struct sm7125_io_event evs[AIO_DEPTH];
-        long n = syscall(SM7125_NR_io_getevents, ctx, 1L, (long)AIO_DEPTH, evs, NULL);
+        /* Bound wait so aio_teardown_locked() cannot deadlock if f_fs rejects io_cancel. */
+        struct timespec timeout = { .tv_sec = 0, .tv_nsec = 200000000L };
+        long n = syscall(SM7125_NR_io_getevents, ctx, 1L, (long)AIO_DEPTH, evs, &timeout);
         int saved_errno = errno;
 
         pthread_mutex_lock(&g_mu);
@@ -325,8 +328,9 @@ ssize_t read(int fd, void *buf, size_t count)
             pthread_cond_broadcast(&g_getevents_cv);
 
         if (n < 0) {
+            int closing = (fd != g_ep2_fd || g_closing || !g_aio_ok);
             pthread_mutex_unlock(&g_mu);
-            errno = saved_errno;
+            errno = (closing && saved_errno == EINTR) ? ESHUTDOWN : saved_errno;
             return -1;
         }
         if (fd != g_ep2_fd || g_closing || !g_aio_ok) {
