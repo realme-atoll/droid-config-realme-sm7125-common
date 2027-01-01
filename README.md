@@ -113,6 +113,11 @@ A fresh AMOLED reading enters the first sunlight band at 10,000 lux. With
 an active profile MCE keeps the indoor band through 10,000 lux on the way up
 and keeps the first sunlight band down to 9,500 lux on the way down.
 
+These MCE profiles use an ambient-light curve. They begin to exceed the
+2,047 manual range at 10,000 lux and reach 100% at 40,000 lux. MCE does not
+apply Android's 300-seconds-per-30-minutes HBM time budget. The curve rises
+gradually after the threshold to avoid a full-panel jump at 10,000 lux.
+
 The LCD profile uses the first control point from the common Android
 `config_autoBrightnessLevels` array. The AMOLED band was measured on RMX2170.
 Verify each panel in steady lighting by alternating dark and white screens,

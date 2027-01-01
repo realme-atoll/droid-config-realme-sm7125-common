@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scale manual AMOLED brightness to 2047 and leave sunlight HBM to MCE."""
+"""Scale manual AMOLED brightness to 2047 and let MCE control auto brightness."""
 
 import signal
 import subprocess
