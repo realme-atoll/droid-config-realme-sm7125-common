@@ -4,6 +4,7 @@
 Summary: Jolla HW Adaptation rmx2170
 Requires: droid-hal-rmx2170-kernel-modules
 Requires: droid-config-rmx2170-bluez5
+Requires: dbus
 Requires: gstreamer1.0-droid
 Requires: pulseaudio-modules-droid-hidl
 

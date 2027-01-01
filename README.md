@@ -96,13 +96,22 @@ and dtbo alone cannot recover the old Android installation.
 
 ## Adaptive brightness
 
-The MCE profiles retain all 21 slider positions and 16 lux bands. The median
-filter smooths brief light spikes.
+MCE has 21 slider profiles on each device. Each profile has 19 lux bands
+on the LCD and 16 on AMOLED. The median filter smooths brief light spikes.
 
 | Device | Android configuration | Sailfish behavior |
 |---|---|---|
 | RMX2061 | IPS LCD, STK3A5X | Separate setting below 5 lux, steady from 5 through 45 lux. A 250 ms sample interval approximates the common Android overlay's one-second debounce. |
-| RMX2170 and RMX3081 | AMOLED, `qti.sensor.wise_light` | One band below 64 lux and a 600 ms sample interval reduce feedback from the panel. Normal indoor/shaded bands cap at 49% (~2007, keeping DCS `0x53` at `0x20`); bands from 10,000 lux upward step from 62% to 100% (4095 HBM). Selected by `DEVICE_OVERLAYS="amoled udfps"`. |
+| RMX2170 and RMX3081 | AMOLED, `qti.sensor.wise_light` | One band below 64 lux and a 600 ms sample interval reduce feedback from the panel. Indoor levels stop at 49%. Sunlight levels range from 62% to 100% (4095). Selected by `DEVICE_OVERLAYS="amoled udfps"`. |
+
+On AMOLED, `sm7125-brightness-cap.service` scales the manual slider to 2047.
+Both `als_enabled` and `als_autobrightness` must be enabled for MCE to use
+the full range. Use the matching `hybris/18.1` kernel, which applies the cap
+to the current backlight when entering manual mode.
+
+A fresh AMOLED reading enters the first sunlight band at 10,000 lux. With
+an active profile MCE keeps the indoor band through 10,000 lux on the way up
+and keeps the first sunlight band down to 9,500 lux on the way down.
 
 The LCD profile uses the first control point from the common Android
 `config_autoBrightnessLevels` array. The AMOLED band was measured on RMX2170.
