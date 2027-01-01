@@ -39,10 +39,12 @@ Item {
     }
 
     function releaseHbm(allowCooldown) {
-        var wasPressed = hbmPressed
+        // Leaving the circle can be followed by another release or cancel.
+        // Keep the first cooldown, but always allow shell state changes to reset it.
+        if (allowCooldown && !hbmPressed) return
         hbmPressed = false
         udfpsHbm.setPressed(false)
-        if (allowCooldown && wasPressed && active && fpState !== "FPSTATE_ENROLLING") {
+        if (allowCooldown && active && fpState !== "FPSTATE_ENROLLING") {
             ringCooldown = true
             ringCooldownTimer.restart()
         } else {
