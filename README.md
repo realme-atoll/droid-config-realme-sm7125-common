@@ -96,13 +96,13 @@ and dtbo alone cannot recover the old Android installation.
 
 ## Adaptive brightness
 
-The MCE profiles retain all 21 slider positions and the stock Sailfish 5.2
-curve from 350 lux upward. The median filter smooths brief light spikes.
+The MCE profiles retain all 21 slider positions and 16 lux bands. The median
+filter smooths brief light spikes.
 
 | Device | Android configuration | Sailfish behavior |
 |---|---|---|
 | RMX2061 | IPS LCD, STK3A5X | Separate setting below 5 lux, steady from 5 through 45 lux. A 250 ms sample interval approximates the common Android overlay's one-second debounce. |
-| RMX2170 and RMX3081 | AMOLED, `qti.sensor.wise_light` | One band below 64 lux and a 600 ms sample interval reduce feedback from the panel. Selected by `DEVICE_OVERLAYS="amoled udfps"`. |
+| RMX2170 and RMX3081 | AMOLED, `qti.sensor.wise_light` | One band below 64 lux and a 600 ms sample interval reduce feedback from the panel. Normal indoor/shaded bands cap at 49% (~2007, keeping DCS `0x53` at `0x20`); bands from 10,000 lux upward step from 62% to 100% (4095 HBM). Selected by `DEVICE_OVERLAYS="amoled udfps"`. |
 
 The LCD profile uses the first control point from the common Android
 `config_autoBrightnessLevels` array. The AMOLED band was measured on RMX2170.
