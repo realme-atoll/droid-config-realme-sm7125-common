@@ -302,6 +302,17 @@ EOF
     [[ -d "$ds_dir/.git" ]] || git -C "$ds_dir" init -q
 }
 
+download_sdk_archive() {
+    local url="$1" dest="$2" tmp="$2.part"
+    # Only completed transfers may be reused by the next SDK run.
+    if ! curl -fSL --retry 3 --connect-timeout 20 -o "$tmp" "$url" || [[ ! -s "$tmp" ]]; then
+        rm -f "$tmp"
+        echo "Failed to download Sailfish SDK archive: $url" >&2
+        return 1
+    fi
+    mv -f "$tmp" "$dest"
+}
+
 ensure_platform_sdk() {
     local sdk_chroot="$PLATFORM_SDK_ROOT/sdks/sfossdk/sdk-chroot"
     local dl_dir="$TREE_ROOT/.sfos-sdk-downloads"
@@ -334,13 +345,22 @@ ensure_platform_sdk() {
     if [[ "$refresh_chroot" -eq 1 || ! -x "$sdk_chroot" ]]; then
         echo ">>> Installing Sailfish Platform SDK at $sdk_chroot..."
         mkdir -p "$dl_dir"
-        if [[ "$refresh_chroot" -eq 1 && -d "$PLATFORM_SDK_ROOT/sdks/sfossdk" ]]; then
-            sudo rm -rf "$PLATFORM_SDK_ROOT/sdks/sfossdk"
-        fi
-        sudo mkdir -p "$PLATFORM_SDK_ROOT/sdks/sfossdk" "$PLATFORM_SDK_ROOT/targets" "$PLATFORM_SDK_ROOT/toolings"
         local chroot_tar="$dl_dir/$(basename "$chroot_url")"
-        [[ -s "$chroot_tar" ]] || curl -fSL -o "$chroot_tar" "$chroot_url"
-        sudo tar --numeric-owner -p -xjf "$chroot_tar" -C "$PLATFORM_SDK_ROOT/sdks/sfossdk"
+        [[ -s "$chroot_tar" ]] || download_sdk_archive "$chroot_url" "$chroot_tar"
+        # Keep the installed SDK usable if downloading or unpacking fails.
+        local sdks="$PLATFORM_SDK_ROOT/sdks" staged
+        sudo mkdir -p "$sdks" "$PLATFORM_SDK_ROOT/targets" "$PLATFORM_SDK_ROOT/toolings"
+        staged="$(sudo mktemp -d "$sdks/.sfossdk.XXXXXX")"
+        if ! sudo tar --numeric-owner -p -xjf "$chroot_tar" -C "$staged" ||
+           ! sudo test -x "$staged/sdk-chroot"; then
+            sudo rm -rf "$staged"
+            rm -f "$chroot_tar"
+            echo "Failed to unpack Sailfish SDK chroot: $chroot_url" >&2
+            return 1
+        fi
+        sudo chmod 0755 "$staged"
+        sudo rm -rf "$sdks/sfossdk"
+        sudo mv "$staged" "$sdks/sfossdk"
         if [[ -n "$remote_lastmod" ]]; then
             printf '%s\n' "$remote_lastmod" | sudo tee "$chroot_stamp" >/dev/null || true
         fi
@@ -383,11 +403,11 @@ ensure_platform_sdk() {
     local target_tar="$dl_dir/$(basename "$target_url")"
     if [[ "$need_tooling" -eq 1 && ! -s "$tooling_tar" ]]; then
         echo ">>> Downloading $tooling_name tooling..."
-        curl -fSL -o "$tooling_tar" "$tooling_url"
+        download_sdk_archive "$tooling_url" "$tooling_tar"
     fi
     if [[ "$need_target" -eq 1 && ! -s "$target_tar" ]]; then
         echo ">>> Downloading $target_name ($RELEASE) target..."
-        curl -fSL -o "$target_tar" "$target_url"
+        download_sdk_archive "$target_url" "$target_tar"
     fi
 
     "$sdk_chroot" bash -lc "
