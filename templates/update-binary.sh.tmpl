@@ -8,12 +8,16 @@ BLOCK="/dev/block/by-name"
 WORK=""
 PENDING=0
 SUPER_STARTED=0
-LOGICAL="system system_ext product vendor odm"
-LP_SIZE=16777216
+LOGICAL="system_ext product vendor odm system"
+SYSTEM_SIZE=100663296
+DUMMY_SIZE=16777216
 
 ui_print() {
-    echo "ui_print $1" >> "/proc/self/fd/$OUTFD"
-    echo "ui_print" >> "/proc/self/fd/$OUTFD"
+    printf 'ui_print %s\nui_print\n' "$1" >> "/proc/self/fd/$OUTFD"
+}
+
+progress() {
+    printf 'set_progress %s\n' "$1" >> "/proc/self/fd/$OUTFD"
 }
 
 abort() {
@@ -32,12 +36,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-ui_print "========================================"
-ui_print "       RECOVERY INSTALLER"
-ui_print "OS      : Sailfish OS __RELEASE__"
-ui_print "Device  : __DEVICE__"
-ui_print "========================================"
-for tool in unzip dd blockdev od tr tar mount umount df awk mktemp wc getprop lptools mke2fs cmp readlink; do
+ui_print "Sailfish OS __RELEASE__"
+ui_print "Realme __DEVICE__  |  Recovery install"
+printf 'progress 1.0 0\n' >> "/proc/self/fd/$OUTFD"
+ui_print "[1/5] Checking device and free space"
+for tool in unzip dd blockdev od tr tar mount umount df awk mktemp wc getprop lptools cmp readlink sha256sum sync; do
     command -v "$tool" >/dev/null 2>&1 || abort "Missing tool: $tool"
 done
 if command -v pigz >/dev/null 2>&1; then
@@ -59,8 +62,10 @@ esac
 [ "$DEVICE" = "__DEVICE__" ] || abort "Expected __DEVICE__, found ${DEVICE:-unknown device}"
 
 [ -b /dev/block/by-name/super ] || abort "Missing super partition"
-slot=$(getprop ro.boot.slot_suffix 2>/dev/null || true)
-[ -z "$slot" ] || abort "Expected an A-only device"
+for prop in ro.boot.slot_suffix ro.boot.slot; do
+    slot=$(getprop "$prop" 2>/dev/null || true)
+    [ -z "$slot" ] || abort "Expected an A-only device"
+done
 for slot in a b; do
     [ ! -e "$BLOCK/boot_$slot" ] || abort "Unexpected A/B boot partitions"
 done
@@ -79,19 +84,29 @@ for backup in "$STOW/.sailfishos-home-bak" "$STOW"/.sfos-flash.*; do
     fi
 done
 AVAIL_KB=$(df -Pk "$STOW" | awk 'NR==2 {print $4}')
-[ "${AVAIL_KB:-0}" -ge __MIN_KB__ ] || abort "Insufficient staging space on /data"
+[ "${AVAIL_KB:-0}" -ge __MIN_KB__ ] || abort "Need $(((__MIN_KB__ + 1023) / 1024)) MiB free on /data"
 WORK=$(mktemp -d "$STOW/.sfos-flash.XXXXXX") || abort "Cannot stage install on /data"
 NEXT="$WORK/rootfs"
 mkdir "$NEXT" || abort "Cannot create $NEXT"
 
 # Stage and verify boot/dtbo, and back up the originals before any writes.
-ui_print "- Staging boot/dtbo and saving backups..."
+progress 0.05
+ui_print "[2/5] Checking images and saving boot"
+unzip -p "$ZIPFILE" SHA256SUMS > "$WORK/SHA256SUMS" || abort "Missing image checksums"
+extract_image() {
+    image="$WORK/$1.img"
+    entry="images/$1.img"
+    unzip -p "$ZIPFILE" "$entry" > "$image" || abort "Cannot extract $entry"
+    expected=$(awk -v path="$entry" '$2 == path {print $1}' "$WORK/SHA256SUMS")
+    actual=$(sha256sum "$image") || abort "Cannot calculate checksum of $entry"
+    [ "${actual%% *}" = "$expected" ] || abort "Checksum mismatch for $entry"
+}
+
 stage_image() {
     part=$1
-    image="$WORK/$part.img"
     dest="$BLOCK/$part"
     [ -b "$dest" ] || abort "Missing partition $dest"
-    unzip -p "$ZIPFILE" "images/$part.img" > "$image" || abort "Failed extracting $part.img"
+    extract_image "$part"
     if [ "$(od -An -tx1 -N4 "$image" | tr -d ' \n')" = "3aff26ed" ]; then
         simg2img "$image" "$image.raw" && mv "$image.raw" "$image" || abort "Cannot decode sparse $part.img"
     fi
@@ -110,9 +125,22 @@ stage_image() {
 stage_image boot
 stage_image dtbo
 
+# Sailfish runs from userdata. The system image holds this build's boot
+# files for recovery. The other four partitions share one empty image.
+stage_ext4() {
+    extract_image "$1"
+    [ "$(wc -c < "$image")" -eq "$2" ] || abort "Wrong image size for $1"
+    [ "$(od -An -tx1 -j1080 -N2 "$image" | tr -d ' \n')" = 53ef ] || abort "Bad ext4 image for $1"
+}
+stage_ext4 system "$SYSTEM_SIZE"
+stage_ext4 dummy-ext4 "$DUMMY_SIZE"
+ui_print "  Boot and DTBO backed up."
+
 # Extract next to the current rootfs so a failed stream or full filesystem
 # leaves the installed system and /home available. Check every pipeline stage.
-ui_print "- Unpacking Sailfish OS rootfs ($DECOMP)..."
+progress 0.15
+ui_print "[3/5] Unpacking Sailfish OS on Data"
+ui_print "  This may take several minutes."
 (unzip -p "$ZIPFILE" "sailfishos-rootfs.tar.gz"; echo $? > "$WORK/unzip.rc") \
     | ("$DECOMP" -dc; echo $? > "$WORK/gz.rc") \
     | tar --numeric-owner -xpf - -C "$NEXT" || abort "Failed unpacking Sailfish OS rootfs"
@@ -128,38 +156,39 @@ if [ -d "$FS_DST/home" ]; then
 fi
 sync || abort "Failed syncing staged files"
 
-# Sailfish uses the copies in /system_root. Recovery still mounts these
-# A-only logical partitions and reads Android properties from their roots.
-# Stage empty filesystems before shrinking anything in super.
-ui_print "- Preparing logical partitions..."
-for part in $LOGICAL; do
-    image="$WORK/$part.ext4"
-    mke2fs -q -F -t ext4 -b 4096 -L "$part" "$image" 4096 || abort "Cannot prepare empty $part"
-    [ "$(wc -c < "$image")" -eq "$LP_SIZE" ] || abort "Wrong image size for $part"
-    [ "$(od -An -tx1 -j1080 -N2 "$image" | tr -d ' \n')" = 53ef ] || abort "Bad ext4 image for $part"
-done
+logical_image() {
+    case "$1" in
+        system) image="$WORK/system.img"; size=$SYSTEM_SIZE ;;
+        *) image="$WORK/dummy-ext4.img"; size=$DUMMY_SIZE ;;
+    esac
+}
+
 for mp in /system_ext /product /odm /vendor /system /system_root; do
     if awk -v mp="$mp" '$2 == mp && $1 ~ /^\/dev\/block\/(dm-|mapper\/)/ {found=1} END {exit !found}' /proc/mounts; then
         umount "$mp" || abort "Unmount $mp before flashing"
     fi
 done
-for part in $LOGICAL; do
-    lptools unmap "$part" || abort "Cannot unmap $part. Check recovery mounts."
-done
-
-# Resize existing entries first, releasing space even if another entry is
-# missing. lptools create refuses an existing name and may map the new device.
+# Release space before growing system. Recycle one dm-N at a time so
+# recovery's cached system device does not end up pointing at an empty image.
 reset_android_roots() {
     missing=""
     for part in $LOGICAL; do
-        lptools resize "$part" "$LP_SIZE" || missing="$missing $part"
+        logical_image "$part"
+        lptools unmap "$part" || return 1
+        if lptools resize "$part" "$size"; then
+            lptools map "$part" || return 1
+        else
+            missing="$missing $part"
+        fi
     done
     for part in $missing; do
-        lptools create "$part" "$LP_SIZE" || return 1
+        logical_image "$part"
+        lptools create "$part" "$size" || return 1
     done
     # Collect verified device paths in the same order as LOGICAL.
     set --
     for part in $LOGICAL; do
+        logical_image "$part"
         node="/dev/block/mapper/$part"
         [ -b "$node" ] || lptools map "$part" || return 1
         # Recovery may have stale mapper links after unmap. Check the
@@ -167,22 +196,23 @@ reset_android_roots() {
         target=$(readlink -f "$node") || return 1
         [ -b "$target" ] || return 1
         [ "$(cat "/sys/class/block/${target##*/}/dm/name")" = "$part" ] || return 1
-        [ "$(blockdev --getsize64 "$target")" = "$LP_SIZE" ] || return 1
+        [ "$(blockdev --getsize64 "$target")" -eq "$size" ] || return 1
         [ "$(blockdev --getro "$target")" = 0 ] || return 1
         set -- "$@" "$target"
     done
     for part in $LOGICAL; do
+        logical_image "$part"
         node=$1
         shift
-        dd if="$WORK/$part.ext4" of="$node" bs=1M conv=fsync || return 1
-        cmp "$WORK/$part.ext4" "$node" || return 1
+        dd if="$image" of="$node" bs=1M conv=fsync || return 1
+        cmp "$image" "$node" || return 1
     done
 }
 
 # Only used for errors before the final rename of /home. If rollback itself
 # fails, leave the entire work directory intact for recovery.
 rollback() {
-    ui_print "- Restoring previous installation..."
+    ui_print "Write failed. Restoring backups..."
     if [ -d "$WORK/previous" ]; then
         if [ -d "$FS_DST" ]; then
             mv "$FS_DST" "$NEXT" || abort "Cannot move failed installation aside"
@@ -202,9 +232,9 @@ rollback() {
 
 PENDING=1
 WRITTEN=""
-ui_print "- Flashing boot, dtbo and logical partitions..."
+progress 0.80
+ui_print "[4/5] Installing system, boot and DTBO"
 for part in boot dtbo; do
-    ui_print "  - Flashing $part..."
     WRITTEN="$WRITTEN $part"
     dd if="$WORK/$part.img" of="$BLOCK/$part" bs=4M conv=fsync || rollback
 done
@@ -212,15 +242,18 @@ if [ -d "$FS_DST" ]; then
     mv "$FS_DST" "$WORK/previous" || rollback
 fi
 mv "$NEXT" "$FS_DST" || rollback
-ui_print "  - Replacing Android logical partitions in super..."
+progress 0.90
+ui_print "[5/5] Updating logical partitions"
+ui_print "  Writing and verifying 5 filesystems"
 SUPER_STARTED=1
 reset_android_roots || { ui_print "Cannot reset logical partition $part"; rollback; }
 if [ -d "$WORK/previous/home" ]; then
     mv "$WORK/previous/home" "$FS_DST/home" || rollback
-    ui_print "  - Existing /home preserved."
+    ui_print "  Existing /home preserved."
 fi
 sync || abort "Sync failed after install"
 PENDING=0
-ui_print "- Sailfish OS installation complete."
-ui_print "- Do not format /data. Reboot to System."
+progress 1.0
+ui_print "Sailfish OS installed on Data."
+ui_print "Reboot to System. Do not format Data."
 exit 0

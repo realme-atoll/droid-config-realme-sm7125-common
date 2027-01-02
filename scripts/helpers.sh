@@ -47,6 +47,38 @@ compute_pass1_stamp() {
     } | sha256sum | awk '{print $1}'
 }
 
+prepare_recovery_filesystems() {
+    local release="$2" files="$1/sailfish" images="$1/images"
+    local image tool info blocks
+    local PATH="$PATH:/usr/sbin:/sbin"
+    local -x LC_ALL=C
+    for tool in mke2fs debugfs dumpe2fs tune2fs e2fsck; do
+        command -v "$tool" >/dev/null || { echo "Missing $tool (install e2fsprogs)" >&2; return 1; }
+    done
+
+    # OrangeFox checks for 50 MiB of used blocks on system. Keep a matching
+    # boot/DTBO recovery pair there, independent of the rootfs on userdata.
+    mkdir "$files"
+    ln "$images/boot.img" "$images/dtbo.img" "$files/"
+    printf 'Sailfish OS %s for %s\n' "$release" "$HABUILD_DEVICE" > "$files/sailfish-release"
+    image="$images/system.img"
+    # Leave room for the largest supported pair (64 + 24 MiB) in 96 MiB.
+    mke2fs -q -F -t ext4 -b 4096 -m 0 -N 128 -J size=4 -L sailfish -d "$files" "$image" 24576
+    # Reserve the full 64 MiB boot slot. Unwritten extents count as used
+    # without changing the file length or the original boot image bytes.
+    debugfs -w -R 'fallocate /boot.img 0 16383' "$image" >/dev/null
+    blocks="$(debugfs -R 'stat /boot.img' "$image" 2>/dev/null | awk '/Blockcount:/ {print $NF}')"
+    [[ ${blocks:-0} -ge 131072 ]] || { echo "Failed to reserve Sailfish boot slot" >&2; return 1; }
+    mke2fs -q -F -t ext4 -b 4096 -L dummy "$images/dummy-ext4.img" 4096
+    for image in "$images/system.img" "$images/dummy-ext4.img"; do
+        info="$(dumpe2fs -h "$image" 2>/dev/null)"
+        if [[ "$info" == *orphan_file* ]]; then
+            tune2fs -O '^orphan_file' "$image" >/dev/null
+        fi
+        e2fsck -fn "$image" >/dev/null
+    done
+}
+
 resolve_latest_sailfish_release() {
     if [[ -n "${SFOS_RELEASE:-}" ]]; then
         export RELEASE="$SFOS_RELEASE"

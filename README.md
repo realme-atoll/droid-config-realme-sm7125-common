@@ -60,7 +60,7 @@ Edit files in this checkout because the builder refreshes generated copies.
 - `build.sh` — standalone builder (`./droid-config-realme-sm7125-common/build.sh [-d <codename>] [--variant <user|userdebug>] [--rebuild-system] [--refresh-sdk] [--hal-only | --sdk-only | --package-only]`)
 
 ## Standalone Build From Scratch (no `gcp_script` required)
-Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl`, `python3`, `patch`, `rsync`, `zip`, `sudo` (loop-mount + SDK chroot), and `libcap2-bin` (`getcap`, optional).
+Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl`, `python3`, `patch`, `rsync`, `zip`, `e2fsprogs`, `sudo` (loop-mount + SDK chroot), and `libcap2-bin` (`getcap`, optional).
 
 1. Initialize and sync the Hybris 18.1 source tree + device manifest:
    ```bash
@@ -82,13 +82,21 @@ Host prerequisites: standard LineageOS 18.1 build deps plus `repo`, `git`, `curl
 
 ## Flashing to `/data/.stowaways/sailfishos`
 
-Back up the phone first. Use the matching A-only TWRP or OrangeFox with `lptools` and `mke2fs`.
+Back up the phone first. Use the matching A-only TWRP or OrangeFox with `lptools`
+and `sha256sum`. Recovery checks all four images against `SHA256SUMS` before
+writing partitions.
 **Every flash replaces boot and dtbo and erases the old Android filesystems** on
-`system`, `system_ext`, `product`, `vendor` and `odm` inside `super`. The installer
-resizes or creates only those entries as empty 16 MiB ext4 filesystems. This
-keeps recovery mount points available without the previous Android build
-properties. The HAL uses the packaged files in `/system_root`. Restoring boot
-and dtbo alone cannot recover the old Android installation.
+`system`, `system_ext`, `product`, `vendor` and `odm` inside `super`.
+The builder generates two ext4 images for recovery.
+
+- `system.img` (96 MiB) contains this release's `boot.img`, `dtbo.img` and `sailfish-release`.
+  The boot file reserves the device's 64 MiB boot capacity so OrangeFox sees
+  at least 50 MiB in use when checking for an installed OS.
+- `dummy-ext4.img` (16 MiB) provides empty mountable filesystems for the other four entries.
+
+The HAL uses the packaged files in `/system_root`. The recovery copies contain
+no previous Android build properties. They cannot restore Android or the
+Sailfish rootfs if `/data` is erased.
 
 - For a new install, mount unencrypted `/data`. Format it only if required, as this erases internal storage.
 - For an update, mount `/data` without formatting it. Only `home` is carried over from the old Sailfish rootfs.

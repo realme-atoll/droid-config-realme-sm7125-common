@@ -266,6 +266,7 @@ stage_package() {
 
     cp -f "$out_dir/hybris-boot.img" "$stage/images/boot.img"
     cp -f "$out_dir/dtbo.img" "$stage/images/dtbo.img"
+    prepare_recovery_filesystems "$stage" "$pkg_release"
 
     # Repack bzip2 -> gzip at the tar-stream level (no untar/retar, preserves all
     # metadata/owners/modes/symlinks/xattrs) and store uncompressed in the zip so
@@ -290,7 +291,7 @@ stage_package() {
     tar_bytes="$("${gz_dec[@]}" "$stage/sailfishos-rootfs.tar.gz" | wc -c)"
     image_bytes="$(wc -c < "$stage/images/boot.img")"
     image_bytes=$((image_bytes + $(wc -c < "$stage/images/dtbo.img")))
-    min_kb=$(( (tar_bytes + 2 * image_bytes) / 1024 + 262144 ))
+    min_kb=$(( (tar_bytes + 2 * image_bytes) / 1024 + (96 + 16) * 1024 + 262144 ))
 
     printf '# Sailfish OS Recovery Installer\n' > "$stage/META-INF/com/google/android/updater-script"
     sed -e "s|__RELEASE__|${pkg_release}|g" -e "s|__DEVICE__|${HABUILD_DEVICE}|g" -e "s|__MIN_KB__|${min_kb}|g" \
@@ -302,7 +303,8 @@ stage_package() {
     rm -f "$out_zip"
     (
         cd "$stage"
-        zip -r -1 "$out_zip" META-INF images FLASH_INSTRUCTIONS.txt
+        sha256sum images/*.img > SHA256SUMS
+        zip -r -1 "$out_zip" META-INF images FLASH_INSTRUCTIONS.txt SHA256SUMS
         zip -0 "$out_zip" sailfishos-rootfs.tar.gz
     )
     rm -rf "$stage"
