@@ -56,8 +56,11 @@ esac
 [ "$DEVICE" = "__DEVICE__" ] || abort "Expected __DEVICE__, found ${DEVICE:-unknown device}"
 
 [ -b /dev/block/by-name/super ] || abort "Missing super partition"
-slot=$(getprop ro.boot.slot_suffix) || abort "Cannot check device slot"
+slot=$(getprop ro.boot.slot_suffix 2>/dev/null || true)
 [ -z "$slot" ] || abort "Expected an A-only device"
+for slot in a b; do
+    [ ! -e "$BLOCK/boot_$slot" ] || abort "Unexpected A/B boot partitions"
+done
 
 mount /data >/dev/null 2>&1 || true
 grep -q ' /data ' /proc/mounts || abort "/data must be mounted before flashing Sailfish OS"
