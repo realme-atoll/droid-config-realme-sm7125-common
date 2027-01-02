@@ -32,8 +32,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-ui_print "Installing Sailfish OS __RELEASE__ for __DEVICE__"
-ui_print "- This replaces Android system, system_ext, product, vendor and odm in super."
+ui_print "========================================"
+ui_print "       RECOVERY INSTALLER"
+ui_print "OS      : Sailfish OS __RELEASE__"
+ui_print "Device  : __DEVICE__"
+ui_print "========================================"
 for tool in unzip dd blockdev od tr tar mount umount df awk mktemp wc getprop lptools mke2fs cmp readlink; do
     command -v "$tool" >/dev/null 2>&1 || abort "Missing tool: $tool"
 done
@@ -81,7 +84,8 @@ WORK=$(mktemp -d "$STOW/.sfos-flash.XXXXXX") || abort "Cannot stage install on /
 NEXT="$WORK/rootfs"
 mkdir "$NEXT" || abort "Cannot create $NEXT"
 
-# Stage both images and save the original partitions before any writes.
+# Stage and verify boot/dtbo, and back up the originals before any writes.
+ui_print "- Staging boot/dtbo and saving backups..."
 stage_image() {
     part=$1
     image="$WORK/$part.img"
@@ -127,7 +131,7 @@ sync || abort "Failed syncing staged files"
 # Sailfish uses the copies in /system_root. Recovery still mounts these
 # A-only logical partitions and reads Android properties from their roots.
 # Stage empty filesystems before shrinking anything in super.
-ui_print "- Preparing empty 16 MiB Android filesystems..."
+ui_print "- Preparing logical partitions..."
 for part in $LOGICAL; do
     image="$WORK/$part.ext4"
     mke2fs -q -F -t ext4 -b 4096 -L "$part" "$image" 4096 || abort "Cannot prepare empty $part"
@@ -198,8 +202,9 @@ rollback() {
 
 PENDING=1
 WRITTEN=""
+ui_print "- Flashing boot, dtbo and logical partitions..."
 for part in boot dtbo; do
-    ui_print "- Flashing $part..."
+    ui_print "  - Flashing $part..."
     WRITTEN="$WRITTEN $part"
     dd if="$WORK/$part.img" of="$BLOCK/$part" bs=4M conv=fsync || rollback
 done
@@ -207,14 +212,15 @@ if [ -d "$FS_DST" ]; then
     mv "$FS_DST" "$WORK/previous" || rollback
 fi
 mv "$NEXT" "$FS_DST" || rollback
-ui_print "- Replacing Android system, system_ext, product, vendor and odm in super..."
+ui_print "  - Replacing Android logical partitions in super..."
 SUPER_STARTED=1
 reset_android_roots || { ui_print "Cannot reset logical partition $part"; rollback; }
 if [ -d "$WORK/previous/home" ]; then
     mv "$WORK/previous/home" "$FS_DST/home" || rollback
-    ui_print "- Existing /home preserved."
+    ui_print "  - Existing /home preserved."
 fi
 sync || abort "Sync failed after install"
 PENDING=0
-ui_print "Sailfish OS __RELEASE__ installed. Do NOT format data. Reboot to System."
+ui_print "- Sailfish OS installation complete."
+ui_print "- Do not format /data. Reboot to System."
 exit 0
